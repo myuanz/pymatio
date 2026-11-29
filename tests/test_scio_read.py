@@ -7,7 +7,10 @@ import scipy.io.matlab as scio_matlab
 from numpy.testing import assert_allclose, assert_array_equal
 
 import pymatio as pm
-from tests.test_mat import compare_mats
+try:
+    from tests.test_mat import compare_mats
+except ModuleNotFoundError:
+    from test_mat import compare_mats
 
 SCIO_DATA_DIR = Path(scio_matlab.__file__).parent / "tests" / "data"
 

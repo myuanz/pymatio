@@ -7,7 +7,7 @@ import scipy.io as scio
 from numpy.testing import assert_allclose, assert_array_equal
 
 import pymatio as pm
-from tests.test_mat import MAT73, is_free_threaded_python, is_musllinux
+from test_mat import MAT73, is_free_threaded_python, is_musllinux
 
 
 def _can_use_mat73_baseline() -> bool:

@@ -181,150 +181,36 @@ nanobind_add_stub(
   DEPENDS libpymatio
 )
 
-# <include CPM and packages>-----------------------------
-
-if(DEFINED ENV{CPM_SOURCE_CACHE} AND NOT "$ENV{CPM_SOURCE_CACHE}" STREQUAL "")
-  set(CPM_SOURCE_CACHE "$ENV{CPM_SOURCE_CACHE}")
-elseif(EXISTS "/host/home/myuan/.cache/CPM/")
-  set(CPM_SOURCE_CACHE "/host/home/myuan/.cache/CPM/")
-else()
-  set(CPM_SOURCE_CACHE "${CMAKE_BINARY_DIR}/cpm-cache")
+# <include CPM and packages or prebuilt deps>-----------------------------
+if(NOT DEFINED PYMATIO_DEPS_PREFIX OR "${PYMATIO_DEPS_PREFIX}" STREQUAL "")
+  if(DEFINED ENV{PYMATIO_DEPS_PREFIX} AND NOT "$ENV{PYMATIO_DEPS_PREFIX}" STREQUAL "")
+    set(PYMATIO_DEPS_PREFIX "$ENV{PYMATIO_DEPS_PREFIX}")
+  endif()
 endif()
 
-message(STATUS "CPM_SOURCE_CACHE: ${CPM_SOURCE_CACHE}")
-
-include(${CMAKE_SOURCE_DIR}/cmake/CPM.cmake)
-
-CPMAddPackage(
-  NAME ZLIB
-  GITHUB_REPOSITORY madler/zlib
-  GIT_TAG v1.3.1
-
-  OPTIONS
-  "ZLIB_BUILD_EXAMPLES OFF"
-)
-print_all_targets()
-print_target_properties(zlib)
-
-if (ZLIB_ADDED) 
-  # target_include_directories(zlib PUBLIC ${ZLIB_BINARY_DIR})
-  set_target_properties(zlibstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-  target_include_directories(zlibstatic PUBLIC ${ZLIB_BINARY_DIR})
-  configure_file(${ZLIB_BINARY_DIR}/zconf.h ${ZLIB_SOURCE_DIR} COPYONLY)
-
-  add_library(zlib-static ALIAS zlibstatic)
-endif()
-print_all_targets()
-print_target_properties(zlib-static)
-message(STATUS "ZLIB_SOURCE_DIR: ${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}")
-
-
-set(HDF5_VERSION_STRING "1.14.5")
-
-message("H5_ZLIB_INCLUDE_DIRS: ${H5_ZLIB_INCLUDE_DIRS}")
-# Ensure zlib is built before HDF5 configuration  
-# Set up zlib configuration for HDF5 to detect
-set(ZLIB_FOUND ON CACHE BOOL "Found zlib" FORCE)
-set(ZLIB_INCLUDE_DIRS "${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}" CACHE STRING "Zlib include dirs" FORCE)
-set(ZLIB_LIBRARIES "zlibstatic" CACHE STRING "Zlib libraries" FORCE)
-set(ZLIB_LIBRARY "zlibstatic" CACHE STRING "Zlib library" FORCE)
-set(ZLIB_INCLUDE_DIR "${ZLIB_SOURCE_DIR}" CACHE STRING "Zlib include dir" FORCE)
-
-# Force CMake to use our zlib configuration
-set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
-
-CPMAddPackage(
-  NAME HDF5
-  GITHUB_REPOSITORY HDFGroup/hdf5
-  GIT_TAG 2.0.0
-  OPTIONS
-    "HDF5_ENABLE_ZLIB_SUPPORT ON"
-    "HDF5_BUILD_TOOLS OFF"
-    "HDF5_BUILD_EXAMPLES OFF"
-    "HDF5_ENABLE_SZIP_ENCODING OFF"
-    "HDF5_ENABLE_SZIP_SUPPORT OFF"
-
-    # Enable built-in filters without plugin support
-    "HDF5_ENABLE_FILTER_DEFLATE ON"
-    "HDF5_USE_FILTER_DEFLATE ON"
-    "HDF5_ENABLE_PLUGIN_SUPPORT OFF"
-    
-    # Force zlib detection  
-    "CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF"
-    "ZLIB_FOUND ON"
-    "ZLIB_INCLUDE_DIRS ${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}"
-    "H5_ZLIB_INCLUDE_DIRS ${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}"
-    "ZLIB_LIBRARIES zlibstatic"
-    "ZLIB_LIBRARY zlibstatic"
-    "ZLIB_INCLUDE_DIR ${ZLIB_SOURCE_DIR}"
-    "H5_ZLIB_HEADER zlib.h"
-    "HDF5_USE_ZLIB_STATIC ON"
-
-    "HDF5_EXTERNALLY_CONFIGURED ON"
-
-    "HDF5_BUILD_STATIC_LIBS ON"
-    "HDF5_BUILD_SHARED_LIBS OFF"
-    "CMAKE_POSITION_INDEPENDENT_CODE ON"
-)
-if(HDF5_ADDED)
-  message("HDF5 added ${HDF5_LIBRARIES}")
-  # Make sure HDF5 depends on zlib
-  add_dependencies(hdf5-static zlibstatic)
-  
-  if(TARGET hdf5-static)
-    set_target_properties(hdf5-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    target_link_libraries(hdf5-static PRIVATE zlib-static)
-    target_link_directories(hdf5-static INTERFACE ${HDF5_BINARY_DIR}/src)
-  endif()
-
-  if(BUILD_SHARED_LIBS)
-    target_link_directories(hdf5-shared INTERFACE ${HDF5_BINARY_DIR}/src)
-  endif()
-
-  if(BUILD_SHARED_LIBS)
-    set(HDF5_LIBRARY_NAME hdf5-shared)
+if(DEFINED PYMATIO_DEPS_PREFIX AND EXISTS "${PYMATIO_DEPS_PREFIX}/pymatio_deps_manifest.cmake")
+  message(STATUS "Using prebuilt pymatio dependencies from: ${PYMATIO_DEPS_PREFIX}")
+  include("${PYMATIO_DEPS_PREFIX}/pymatio_deps_manifest.cmake")
+  target_include_directories(libpymatio PRIVATE ${PYMATIO_DEP_INCLUDE_DIRS})
+  target_link_libraries(libpymatio PRIVATE ${PYMATIO_DEP_LIBS})
+  if(WIN32)
+    target_link_libraries(libpymatio PRIVATE shlwapi)
   else()
-    set(HDF5_LIBRARY_NAME hdf5-static)
+    find_package(Threads REQUIRED)
+    target_link_libraries(libpymatio PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
   endif()
-  message("HDF5_LIBRARY_NAME: ${HDF5_LIBRARY_NAME}")
+else()
+  set(PYMATIO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
+  target_link_libraries(libpymatio PRIVATE
+    fmt
+    zlib-static
+    ${HDF5_LIBRARY_NAME}
+    matio
+  )
 endif()
+# </include CPM and packages or prebuilt deps>-----------------------------
 
-
-CPMAddPackage(
-  NAME matio
-  GITHUB_REPOSITORY tbeu/matio
-  GIT_TAG v1.5.29
-  OPTIONS
-    "MATIO_WITH_HDF5 ON"
-    "MATIO_WITH_ZLIB ON"
-    "MATIO_MAT73 ON"
-    "MATIO_DEFAULT_FILE_VERSION 5"
-    "HDF5_VERSION ${HDF5_VERSION_STRING}"
-    "HDF5_USE_STATIC_LIBRARIES ON"
-
-    "MATIO_SHARED OFF"
-    "CMAKE_POSITION_INDEPENDENT_CODE ON"
-
-)
-if (matio_ADDED)
-  set_target_properties(matio PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_link_libraries(matio PUBLIC ${HDF5_LIBRARY_NAME} zlib-static)
-endif()
-
-CPMAddPackage("gh:fmtlib/fmt#12.1.0")
-if(fmt_ADDED)
-  set_target_properties(fmt PROPERTIES POSITION_INDEPENDENT_CODE ON)
-endif()
-# </include CPM and packages>-----------------------------
-
-
-target_link_libraries(libpymatio PRIVATE 
-  fmt
-  zlib-static
-  ${HDF5_LIBRARY_NAME}
-  matio
-)
 set_target_properties(libpymatio PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 print_target_properties(libpymatio)

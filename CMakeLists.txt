@@ -172,7 +172,7 @@ set(PYMATIO_NANOBIND_FLAGS STABLE_ABI NB_STATIC)
 if(PYMATIO_PY_FREE_THREADED STREQUAL "1")
   list(APPEND PYMATIO_NANOBIND_FLAGS FREE_THREADED)
 endif()
-nanobind_add_module(libpymatio ${PYMATIO_NANOBIND_FLAGS} src/pymatio.cpp)
+nanobind_add_module(libpymatio ${PYMATIO_NANOBIND_FLAGS} src/pymatio.cpp src/savemat.cpp)
 nanobind_add_stub(
   libpymatio-stub
   MODULE libpymatio

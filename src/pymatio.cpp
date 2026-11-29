@@ -20,6 +20,7 @@
 
 #include "matio_private.h"
 #include "matio_utils.h"
+#include "savemat.h"
 
 namespace nb = nanobind;
 using pymatio::DebugLogger;
@@ -710,6 +711,21 @@ NB_MODULE(libpymatio, m) {
         nb::arg("simplify_cells") = false,
         nb::arg("debug_log_enabled") = false,
         nb::arg("variable_names") = nb::none()
+    );
+
+    m.def(
+        "savemat",
+        &pymatio::savemat,
+        "Save a dictionary of variables to a MAT file (MAT4, MAT5, or MAT7.3)",
+        nb::arg("filename"),
+        nb::arg("mdict"),
+        nb::kw_only(),
+        nb::arg("appendmat") = true,
+        nb::arg("format") = "5",
+        nb::arg("long_field_names") = false,
+        nb::arg("do_compression") = false,
+        nb::arg("oned_as") = "row",
+        nb::arg("header") = nb::none()
     );
 
     m.def("get_library_version", &get_library_version, "Get the version of the library.");

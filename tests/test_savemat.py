@@ -91,8 +91,7 @@ def test_savemat_compression(tmp_path: Path, fmt: str) -> None:
     pm.savemat(p_raw, {"arr": arr}, format=fmt, do_compression=False)
     pm.savemat(p_cmp, {"arr": arr}, format=fmt, do_compression=True)
 
-    if fmt == "5":
-        assert p_cmp.stat().st_size < p_raw.stat().st_size
+    assert p_cmp.stat().st_size < p_raw.stat().st_size
     assert_array_equal(pm.loadmat(p_cmp)["arr"], arr)
 
 

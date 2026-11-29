@@ -2,6 +2,8 @@
 #include <nanobind/ndarray.h>
 
 #include <nanobind/stl/complex.h>
+#include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
@@ -9,8 +11,11 @@
 #include <matio.h>
 #include <complex>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "matio_private.h"
@@ -157,6 +162,23 @@ nb::object make_f_contig_complex_array_from_split(
     nb::capsule owner(buf, &delete_array<std::complex<DstScalar>>);
     nb::ndarray<nb::numpy, nb::f_contig, std::complex<DstScalar>> arr(buf, shape.size(), shape.data(), owner);
     return arr.cast();
+}
+
+std::vector<std::string> deduplicate_fieldnames(char* const* fieldnames, unsigned num_fields) {
+    std::vector<std::string> unique_names;
+    unique_names.reserve(num_fields);
+    std::unordered_map<std::string, unsigned> seen_counts;
+    for (unsigned i = 0; i < num_fields; ++i) {
+        std::string base = fieldnames[i] ? std::string(fieldnames[i]) : std::string();
+        unsigned& count = seen_counts[base];
+        if (count == 0) {
+            unique_names.push_back(base);
+        } else {
+            unique_names.push_back(fmt::format("_{}_{}", count, base));
+        }
+        ++count;
+    }
+    return unique_names;
 }
 
 nb::object matvar_to_pyobject(
@@ -424,6 +446,10 @@ nb::object matvar_to_pyobject(
                 total_elements *= matvar->dims[i];
             }
 
+            const auto field_names = deduplicate_fieldnames(
+                matvar->internal->fieldnames, matvar->internal->num_fields
+            );
+
             if (!simplify_cells && matvar->internal->num_fields > 0 && total_elements > 0) {
                 for (unsigned field_index = 0; field_index < matvar->internal->num_fields; ++field_index) {
                     for (size_t struct_index = 0; struct_index < total_elements; ++struct_index) {
@@ -443,7 +469,7 @@ nb::object matvar_to_pyobject(
                 nb::dict struct_dict;
                 logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
                 for (unsigned field_index = 0; field_index < matvar->internal->num_fields; ++field_index) {
-                    const char* field_name = matvar->internal->fieldnames[field_index];
+                    const std::string& field_name = field_names[field_index];
                     logger.log_indent(indent, "field_name: {:s}", field_name);
 
                     nb::list field_values;
@@ -457,7 +483,7 @@ nb::object matvar_to_pyobject(
                             field_values.append(nb::none());
                         }
                     }
-                    struct_dict[field_name] = field_values;
+                    struct_dict[nb::str(field_name.c_str(), field_name.size())] = field_values;
                 }
                 return struct_dict;
             }
@@ -466,15 +492,16 @@ nb::object matvar_to_pyobject(
                 nb::dict struct_dict;
                 logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
                 for (unsigned i = 0; i < matvar->internal->num_fields; ++i) {
-                    const char* field_name = matvar->internal->fieldnames[i];
+                    const std::string& field_name = field_names[i];
                     matvar_t* field_var = Mat_VarGetStructFieldByIndex(matvar, i, struct_index);
                     logger.log_indent(indent, "field_name: {:s}", field_name);
 
+                    nb::str key(field_name.c_str(), field_name.size());
                     if (field_var) {
-                        struct_dict[field_name] =
+                        struct_dict[key] =
                             matvar_to_pyobject(field_var, indent + 2, simplify_cells, is_mat73, logger);
                     } else {
-                        struct_dict[field_name] = nb::none();
+                        struct_dict[key] = nb::none();
                     }
                 }
                 return struct_dict;
@@ -533,7 +560,7 @@ nb::object matvar_to_pyobject(
                 return nb::str(utf8_str.data(), utf8_str.size());
             };
 
-            if (matvar->rank == 2 && matvar->dims != nullptr && matvar->dims[0] > 1 && matvar->dims[1] > 1) {
+            if (matvar->rank == 2 && matvar->dims != nullptr && matvar->dims[0] > 1 && matvar->dims[1] >= 1) {
                 size_t rows = matvar->dims[0];
                 size_t cols = matvar->dims[1];
                 size_t elem_size = static_cast<size_t>(matvar->data_size);
@@ -567,18 +594,72 @@ nb::object matvar_to_pyobject(
     }
 }
 
-nb::dict loadmat(const std::string& filename, bool simplify_cells = false, bool debug_log_enabled = false) {
-    DebugLogger logger(debug_log_enabled);
-    logger.log("loadmat: {}", filename);
+std::optional<std::vector<std::string>> parse_variable_names(const nb::object& variable_names_obj) {
+    if (variable_names_obj.is_none()) {
+        return std::nullopt;
+    }
+    std::vector<std::string> names;
+    if (nb::isinstance<nb::str>(variable_names_obj)) {
+        names.push_back(nb::cast<std::string>(variable_names_obj));
+        return names;
+    }
+    for (nb::handle item : variable_names_obj) {
+        if (!nb::isinstance<nb::str>(item)) {
+            throw nb::type_error("variable_names must be a str or an iterable of str");
+        }
+        names.push_back(nb::cast<std::string>(item));
+    }
+    return names;
+}
 
-    MatFilePtr matfp(Mat_Open(filename.c_str(), MAT_ACC_RDONLY));
+nb::dict loadmat(
+    const std::filesystem::path& filename,
+    bool simplify_cells = false,
+    bool debug_log_enabled = false,
+    nb::object variable_names = nb::none()
+) {
+    DebugLogger logger(debug_log_enabled);
+    const std::string filename_str = filename.string();
+    logger.log("loadmat: {}", filename_str);
+
+    if (!std::filesystem::exists(filename)) {
+        PyErr_SetString(PyExc_FileNotFoundError, ("No such MAT file: " + filename_str).c_str());
+        throw nb::python_error();
+    }
+
+    auto requested_names = parse_variable_names(variable_names);
+
+    MatFilePtr matfp(Mat_Open(filename_str.c_str(), MAT_ACC_RDONLY));
     if (!matfp) {
-        throw std::runtime_error("Failed to open MAT file: " + filename);
+        throw std::runtime_error("Failed to open MAT file: " + filename_str);
     }
 
     bool is_mat73 = matfp->version == MAT_FT_MAT73;
-
     nb::dict mat_dict;
+
+    if (requested_names.has_value()) {
+        std::unordered_set<std::string> seen;
+        for (const std::string& req_name : *requested_names) {
+            if (!seen.insert(req_name).second) {
+                continue;
+            }
+            MatVarPtr matvar(Mat_VarRead(matfp.get(), req_name.c_str()));
+            if (!matvar) {
+                continue;
+            }
+            try {
+                logger.log("in matvar->name: {:s}", req_name);
+                mat_dict[nb::str(req_name.c_str(), req_name.size())] =
+                    matvar_to_pyobject(matvar.get(), 0, simplify_cells, is_mat73, logger);
+                logger.log("out matvar->name: {:s}", req_name);
+            } catch (const std::exception& e) {
+                logger.log("Error processing variable '{:s}': {:s}", req_name, e.what());
+                throw std::runtime_error(fmt::format("Error processing variable '{}': {}", req_name, e.what()));
+            }
+        }
+        return mat_dict;
+    }
+
     size_t unnamed_index = 0;
     std::string name_storage;
 
@@ -627,7 +708,8 @@ NB_MODULE(libpymatio, m) {
         nb::arg("filename"),
         nb::kw_only(),
         nb::arg("simplify_cells") = false,
-        nb::arg("debug_log_enabled") = false
+        nb::arg("debug_log_enabled") = false,
+        nb::arg("variable_names") = nb::none()
     );
 
     m.def("get_library_version", &get_library_version, "Get the version of the library.");

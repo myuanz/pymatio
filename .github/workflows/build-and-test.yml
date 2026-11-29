@@ -72,7 +72,7 @@ jobs:
           arch: x64
   
       - name: Build wheels
-        uses: pypa/cibuildwheel@v3.3.0
+        uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_CACHE_PATH: ${{ env.CIBW_CACHE_PATH }}
 

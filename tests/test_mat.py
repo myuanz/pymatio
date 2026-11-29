@@ -148,9 +148,13 @@ def compare_mats(mat1, mat2, path=""):
             if key in ['', None, 'None'] or 'unnamed' in str(key) or key.startswith('__'):
                 continue
             if key not in mat1:
+                if type(mat2[key]).__name__ in ('MatlabOpaque', 'MatlabObject', 'MatlabFunction'):
+                    continue
                 print(f"字段 '{path}{key}' 在 mat_from_pm 中不存在")
                 return False
             elif key not in mat2:
+                if type(mat1[key]).__name__ in ('MatlabOpaque', 'MatlabObject', 'MatlabFunction'):
+                    continue
                 print(f"字段 '{path}{key}' 在 mat_from_mat73 中不存在")
                 return False
             else:

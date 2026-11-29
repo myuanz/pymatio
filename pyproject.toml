@@ -1,7 +1,7 @@
 [project]
 name = "pymatio"
-version = "0.2.3"
-description = "Fast, compact MAT file reader supporting MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio."
+version = "0.3.0"
+description = "Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio."
 authors = [
     { name = "zhengmy", email = "zhengmy@ion.ac.cn"}
 ]
@@ -15,10 +15,11 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading",
     "License :: OSI Approved :: BSD License",
 ]
-requires-python = '>=3.9,<3.15'
+requires-python = '>=3.9,<3.16'
 dependencies = [
     "numpy>=2.0",
 ]
@@ -56,7 +57,7 @@ build-dir = "build/{wheel_tag}"
 wheel.py-api = "cp312"
 
 [tool.cibuildwheel]
-build = ["cp39-*", "cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp314t-*"]
+build = ["cp39-*", "cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp314t-*", "cp315-*", "cp315t-*"]
 
 archs = ["auto64"]
 
@@ -69,7 +70,7 @@ test-command = "pytest {project}/tests"
 linux.container-engine = "docker"
 
 [[tool.cibuildwheel.overrides]]
-select = "cp314t-*"
+select = ["cp314t-*", "cp315-*", "cp315t-*"]
 test-requires = ["pytest", "scipy"]
 
 [[tool.cibuildwheel.overrides]]

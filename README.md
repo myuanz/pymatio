@@ -2,9 +2,9 @@
 
 # pymatio
 
-快速、紧凑的 mat 文件读取器，在 2MiB 大小内完成 MAT5/MAT7.3 的读入，摆脱巨大的 scipy 和 h5py 依赖。基于 matio 的 Python 绑定。
+快速、紧凑的 mat 文件读写器，在 2MiB 大小内完成 MAT4/MAT5/MAT7.3 的读写，摆脱巨大的 scipy 和 h5py 依赖。基于 matio 的 Python 绑定。
 
-Fast, compact MAT file reader supporting MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio.
+Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio.
 
 ## 背景
 
@@ -24,9 +24,11 @@ pip install pymatio
 ## 样例
 
 ```python
+import numpy as np
 import pymatio as pm
 
 print(pm.get_library_version())
+pm.savemat('file.mat', {'a': np.arange(6).reshape(2, 3), 's': 'hello'}, format='7.3', do_compression=True)
 print(pm.loadmat('file.mat'))
 ```
 

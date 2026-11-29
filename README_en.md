@@ -2,7 +2,7 @@
 
 # pymatio
 
-Fast, compact MAT file reader supporting MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio.
+Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 2MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio.
 
 ## Background
 
@@ -19,9 +19,11 @@ pip install pymatio
 ## Example
 
 ```python
+import numpy as np
 import pymatio as pm
 
 print(pm.get_library_version())
+pm.savemat('file.mat', {'a': np.arange(6).reshape(2, 3), 's': 'hello'}, format='7.3', do_compression=True)
 print(pm.loadmat('file.mat'))
 ```
 
@@ -54,9 +56,9 @@ Windows usually doesn't come with a built-in build toolchain. You can refer to [
 - [x] Github Action
 - [x] Automatically handle virtual environments when compiling extensions
 - [x] Complete loadmat
-- [ ] Complete savemat
+- [x] Complete savemat
 - [x] Free-threaded whl
-- [ ] Import tests from scio
+- [x] Import tests from scio
 - [x] Import tests from mat73
 - [x] Import tests from matio
 - [x] Add types

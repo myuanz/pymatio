@@ -16,28 +16,42 @@ include(${PYMATIO_ROOT_DIR}/cmake/CPM.cmake)
 
 CPMAddPackage(
   NAME ZLIB
-  GITHUB_REPOSITORY madler/zlib
-  GIT_TAG v1.3.1
+  GITHUB_REPOSITORY zlib-ng/zlib-ng
+  GIT_TAG 2.3.3
   OPTIONS
-    "ZLIB_BUILD_EXAMPLES OFF"
+    "ZLIB_COMPAT ON"
+    "ZLIB_ENABLE_TESTS OFF"
+    "ZLIBNG_ENABLE_TESTS OFF"
+    "WITH_GTEST OFF"
+    "BUILD_SHARED_LIBS OFF"
 )
 
 if(ZLIB_ADDED)
-  set_target_properties(zlibstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(zlibstatic PUBLIC ${ZLIB_BINARY_DIR})
-  configure_file(${ZLIB_BINARY_DIR}/zconf.h ${ZLIB_SOURCE_DIR} COPYONLY)
+  # zlib-ng with BUILD_SHARED_LIBS=OFF builds the static library as target "zlib"
+  # and defines "zlibstatic" as an ALIAS to it.
+  get_target_property(_zlibstatic_aliased zlibstatic ALIASED_TARGET)
+  if(_zlibstatic_aliased)
+    set(PYMATIO_ZLIB_TARGET "${_zlibstatic_aliased}")
+  else()
+    set(PYMATIO_ZLIB_TARGET zlibstatic)
+  endif()
+  set_target_properties(${PYMATIO_ZLIB_TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(${PYMATIO_ZLIB_TARGET} PUBLIC
+    $<BUILD_INTERFACE:${ZLIB_BINARY_DIR}>
+    $<BUILD_INTERFACE:${ZLIB_SOURCE_DIR}>
+  )
   if(NOT TARGET zlib-static)
-    add_library(zlib-static ALIAS zlibstatic)
+    add_library(zlib-static ALIAS ${PYMATIO_ZLIB_TARGET})
   endif()
 endif()
 
 set(HDF5_VERSION_STRING "1.14.5")
 
 set(ZLIB_FOUND ON CACHE BOOL "Found zlib" FORCE)
-set(ZLIB_INCLUDE_DIRS "${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}" CACHE STRING "Zlib include dirs" FORCE)
-set(ZLIB_LIBRARIES "zlibstatic" CACHE STRING "Zlib libraries" FORCE)
-set(ZLIB_LIBRARY "zlibstatic" CACHE STRING "Zlib library" FORCE)
-set(ZLIB_INCLUDE_DIR "${ZLIB_SOURCE_DIR}" CACHE STRING "Zlib include dir" FORCE)
+set(ZLIB_INCLUDE_DIRS "${ZLIB_BINARY_DIR};${ZLIB_SOURCE_DIR}" CACHE STRING "Zlib include dirs" FORCE)
+set(ZLIB_LIBRARIES "${PYMATIO_ZLIB_TARGET}" CACHE STRING "Zlib libraries" FORCE)
+set(ZLIB_LIBRARY "${PYMATIO_ZLIB_TARGET}" CACHE STRING "Zlib library" FORCE)
+set(ZLIB_INCLUDE_DIR "${ZLIB_BINARY_DIR}" CACHE STRING "Zlib include dir" FORCE)
 
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
 
@@ -69,11 +83,11 @@ CPMAddPackage(
     # Force zlib detection
     "CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF"
     "ZLIB_FOUND ON"
-    "ZLIB_INCLUDE_DIRS ${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}"
-    "H5_ZLIB_INCLUDE_DIRS ${ZLIB_SOURCE_DIR};${ZLIB_BINARY_DIR}"
-    "ZLIB_LIBRARIES zlibstatic"
-    "ZLIB_LIBRARY zlibstatic"
-    "ZLIB_INCLUDE_DIR ${ZLIB_SOURCE_DIR}"
+    "ZLIB_INCLUDE_DIRS ${ZLIB_BINARY_DIR};${ZLIB_SOURCE_DIR}"
+    "H5_ZLIB_INCLUDE_DIRS ${ZLIB_BINARY_DIR};${ZLIB_SOURCE_DIR}"
+    "ZLIB_LIBRARIES ${PYMATIO_ZLIB_TARGET}"
+    "ZLIB_LIBRARY ${PYMATIO_ZLIB_TARGET}"
+    "ZLIB_INCLUDE_DIR ${ZLIB_BINARY_DIR}"
     "H5_ZLIB_HEADER zlib.h"
     "HDF5_USE_ZLIB_STATIC ON"
 
@@ -84,7 +98,7 @@ CPMAddPackage(
 )
 
 if(HDF5_ADDED)
-  add_dependencies(hdf5-static zlibstatic)
+  add_dependencies(hdf5-static ${PYMATIO_ZLIB_TARGET})
   if(TARGET hdf5-static)
     set_target_properties(hdf5-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_link_libraries(hdf5-static PRIVATE zlib-static)
@@ -119,7 +133,7 @@ endif()
 # exporting internal symbols. Keep zlib and matio at full -O3 / /O2 speed
 # (where compression and parsing hot loops live), while optimizing the large
 # HDF5 control-plane library for size (-Os / /O1).
-foreach(_pymatio_dep_target IN ITEMS zlibstatic ${HDF5_LIBRARY_NAME} matio)
+foreach(_pymatio_dep_target IN ITEMS ${PYMATIO_ZLIB_TARGET} ${HDF5_LIBRARY_NAME} matio)
   if(TARGET ${_pymatio_dep_target})
     if(MSVC)
       target_compile_options(${_pymatio_dep_target} PRIVATE /Gy /Gw)

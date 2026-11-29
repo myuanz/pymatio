@@ -19,15 +19,16 @@ install(
   FILES
     $<TARGET_FILE:matio>
     $<TARGET_FILE:${HDF5_LIBRARY_NAME}>
-    $<TARGET_FILE:zlibstatic>
+    $<TARGET_FILE:${PYMATIO_ZLIB_TARGET}>
   DESTINATION lib
   COMPONENT pymatio_deps
 )
 
 install(
   FILES
-    "${ZLIB_SOURCE_DIR}/zlib.h"
+    "${ZLIB_BINARY_DIR}/zlib.h"
     "${ZLIB_BINARY_DIR}/zconf.h"
+    "${ZLIB_BINARY_DIR}/zlib_name_mangling.h"
   DESTINATION include
   COMPONENT pymatio_deps
 )
@@ -67,7 +68,7 @@ file(
 set(PYMATIO_DEP_LIBS
   \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:matio>\"
   \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:${HDF5_LIBRARY_NAME}>\"
-  \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:zlibstatic>\"
+  \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:${PYMATIO_ZLIB_TARGET}>\"
 )
 "
 )

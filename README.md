@@ -61,9 +61,9 @@ Windows 通常没有自带的构建工具链, 你可以参考 [此页](https://l
 - [x] Github Action
 - [x] 编译扩展时自动处理虚拟环境
 - [x] 完成 loadmat
-- [ ] 完成 savemat
+- [x] 完成 savemat
 - [x] 自由线程 whl
-- [ ] 导入 scio 的测试
+- [x] 导入 scio 的测试
 - [x] 导入 mat73 的测试
 - [x] 导入 matio 的测试
 - [x] 添加 types

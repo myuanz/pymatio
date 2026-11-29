@@ -112,3 +112,20 @@ CPMAddPackage("gh:fmtlib/fmt#12.1.0")
 if(fmt_ADDED)
   set_target_properties(fmt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
+
+# Enable function/data section splitting and hidden visibility on static deps
+# so the final Python extension linker can dead-strip unused code and avoid
+# exporting internal symbols, while keeping full -O3 / /O2 optimization.
+foreach(_pymatio_dep_target IN ITEMS zlibstatic ${HDF5_LIBRARY_NAME} matio fmt)
+  if(TARGET ${_pymatio_dep_target})
+    if(MSVC)
+      target_compile_options(${_pymatio_dep_target} PRIVATE /Gy /Gw)
+    else()
+      target_compile_options(${_pymatio_dep_target} PRIVATE
+        -ffunction-sections
+        -fdata-sections
+        -fvisibility=hidden
+      )
+    endif()
+  endif()
+endforeach()

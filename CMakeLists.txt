@@ -213,6 +213,12 @@ endif()
 
 set_target_properties(libpymatio PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+if(MSVC)
+  target_link_options(libpymatio PRIVATE /OPT:REF /OPT:ICF)
+elseif(NOT APPLE)
+  target_link_options(libpymatio PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+endif()
+
 print_target_properties(libpymatio)
 
 # set_target_properties(libpymatio PROPERTIES LINK_FLAGS "-static-libgcc -static-libstdc++")

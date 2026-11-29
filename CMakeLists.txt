@@ -235,5 +235,6 @@ install(CODE "
 install(
   FILES 
     ${CMAKE_CURRENT_BINARY_DIR}/__init__.pyi
+    ${CMAKE_CURRENT_SOURCE_DIR}/pymatio/py.typed
   DESTINATION pymatio
 )

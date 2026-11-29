@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "matio_utils.h"
@@ -127,6 +128,16 @@ std::vector<size_t> normalize_matlab_dims(const std::vector<size_t>& raw_dims, c
     return raw_dims;
 }
 
+std::vector<size_t> extract_shape(nb::handle arr_obj) {
+    nb::tuple shape_tuple = nb::cast<nb::tuple>(arr_obj.attr("shape"));
+    std::vector<size_t> dims;
+    dims.reserve(shape_tuple.size());
+    for (nb::handle d : shape_tuple) {
+        dims.push_back(nb::cast<size_t>(d));
+    }
+    return dims;
+}
+
 bool is_pure_ascii(std::string_view s) {
     for (unsigned char c : s) {
         if (c >= 0x80) {
@@ -160,6 +171,8 @@ std::string utf8_to_latin1(std::string_view s) {
     }
     return out;
 }
+
+MatVarPtr pyobject_to_matvar(const char* name, nb::handle obj, const SaveOptions& opts);
 
 MatVarPtr create_empty_double(const char* name) {
     size_t dims[2] = {0, 0};
@@ -218,8 +231,6 @@ MatVarPtr create_char_rows(const char* name, const std::vector<std::string>& row
         }
     }
 
-    // For MAT5 pure ASCII, MAT_T_UINT8 is compact and universally readable.
-    // For MAT7.3 or any non-ASCII string, use UTF-16 (MAT_T_UINT16 for MAT7.3, MAT_T_UTF16 for MAT5).
     if (opts.mat_version == MAT_FT_MAT5 && all_ascii) {
         size_t max_cols = 0;
         for (const auto& r : rows) {
@@ -314,11 +325,215 @@ MatVarPtr create_complex_matvar(
     return var;
 }
 
+MatVarPtr dict_to_matvar(const char* name, nb::handle dict_obj, const SaveOptions& opts) {
+    if (opts.mat_version == MAT_FT_MAT4) {
+        throw nb::value_error("MAT4 format does not support MATLAB structs (dict)");
+    }
+
+    std::vector<std::string> field_names;
+    std::vector<nb::object> field_values;
+
+    nb::object items = dict_obj.attr("items")();
+    for (nb::handle pair_h : items) {
+        nb::tuple pair = nb::cast<nb::tuple>(pair_h);
+        nb::handle k = pair[0];
+        nb::handle v = pair[1];
+        if (!nb::isinstance<nb::str>(k)) {
+            continue;
+        }
+        std::string fname = nb::cast<std::string>(k);
+        if (!check_matlab_name(fname, opts, /*is_field=*/true)) {
+            continue;
+        }
+        field_names.push_back(std::move(fname));
+        field_values.push_back(nb::borrow<nb::object>(v));
+    }
+
+    size_t dims[2] = {1, 1};
+    if (field_names.empty()) {
+        MatVarPtr s(Mat_VarCreateStruct(name, 2, dims, nullptr, 0));
+        if (!s) {
+            throw std::runtime_error("Failed to create empty MAT struct");
+        }
+        return s;
+    }
+
+    std::vector<const char*> c_names;
+    c_names.reserve(field_names.size());
+    for (const auto& fn : field_names) {
+        c_names.push_back(fn.c_str());
+    }
+
+    MatVarPtr s(Mat_VarCreateStruct(
+        name, 2, dims, c_names.data(), static_cast<unsigned>(c_names.size())
+    ));
+    if (!s) {
+        throw std::runtime_error("Failed to create MAT struct");
+    }
+
+    for (size_t i = 0; i < field_names.size(); ++i) {
+        MatVarPtr child = pyobject_to_matvar(field_names[i].c_str(), field_values[i], opts);
+        Mat_VarSetStructFieldByIndex(s.get(), i, 0, child.get());
+        child.release();
+    }
+    return s;
+}
+
+MatVarPtr structured_ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOptions& opts) {
+    if (opts.mat_version == MAT_FT_MAT4) {
+        throw nb::value_error("MAT4 format does not support MATLAB structs (structured ndarray)");
+    }
+
+    nb::object dtype = arr_obj.attr("dtype");
+    nb::tuple names_tuple = nb::cast<nb::tuple>(dtype.attr("names"));
+
+    std::vector<std::string> field_names;
+    field_names.reserve(names_tuple.size());
+    for (nb::handle fn_h : names_tuple) {
+        std::string fname = nb::cast<std::string>(fn_h);
+        if (!check_matlab_name(fname, opts, /*is_field=*/true)) {
+            continue;
+        }
+        field_names.push_back(std::move(fname));
+    }
+
+    std::vector<size_t> dims = normalize_matlab_dims(extract_shape(arr_obj), opts);
+    size_t total_elements = 1;
+    for (size_t d : dims) {
+        total_elements *= d;
+    }
+
+    if (field_names.empty()) {
+        MatVarPtr s(Mat_VarCreateStruct(name, static_cast<int>(dims.size()), dims.data(), nullptr, 0));
+        if (!s) {
+            throw std::runtime_error("Failed to create empty structured MAT struct");
+        }
+        return s;
+    }
+
+    std::vector<const char*> c_names;
+    c_names.reserve(field_names.size());
+    for (const auto& fn : field_names) {
+        c_names.push_back(fn.c_str());
+    }
+
+    MatVarPtr s(Mat_VarCreateStruct(
+        name,
+        static_cast<int>(dims.size()),
+        dims.data(),
+        c_names.data(),
+        static_cast<unsigned>(c_names.size())
+    ));
+    if (!s) {
+        throw std::runtime_error("Failed to create structured MAT struct array");
+    }
+
+    nb::object flat = arr_obj.attr("ravel")("F");
+    for (size_t elem_idx = 0; elem_idx < total_elements; ++elem_idx) {
+        nb::object elem = flat.attr("__getitem__")(elem_idx);
+        for (size_t field_idx = 0; field_idx < field_names.size(); ++field_idx) {
+            nb::object field_val = elem.attr("__getitem__")(nb::str(field_names[field_idx].c_str()));
+            MatVarPtr child = pyobject_to_matvar(field_names[field_idx].c_str(), field_val, opts);
+            Mat_VarSetStructFieldByIndex(s.get(), field_idx, elem_idx, child.get());
+            child.release();
+        }
+    }
+    return s;
+}
+
+MatVarPtr object_ndarray_to_cell(const char* name, nb::object arr_obj, const SaveOptions& opts) {
+    if (opts.mat_version == MAT_FT_MAT4) {
+        throw nb::value_error("MAT4 format does not support cell arrays");
+    }
+
+    std::vector<size_t> dims = normalize_matlab_dims(extract_shape(arr_obj), opts);
+    size_t total_elements = 1;
+    for (size_t d : dims) {
+        total_elements *= d;
+    }
+
+    MatVarPtr cell(Mat_VarCreate(
+        name, MAT_C_CELL, MAT_T_CELL, static_cast<int>(dims.size()), dims.data(), nullptr, 0
+    ));
+    if (!cell) {
+        throw std::runtime_error("Failed to create MAT cell array");
+    }
+
+    nb::object flat = arr_obj.attr("ravel")("F");
+    for (size_t i = 0; i < total_elements; ++i) {
+        nb::object item = flat.attr("__getitem__")(i);
+        MatVarPtr child = pyobject_to_matvar("", item, opts);
+        Mat_VarSetCell(cell.get(), static_cast<int>(i), child.get());
+        child.release();
+    }
+    return cell;
+}
+
+MatVarPtr sequence_to_matvar(const char* name, nb::handle seq_obj, const SaveOptions& opts) {
+    size_t n = nb::len(seq_obj);
+    if (n == 0) {
+        return create_empty_double(name);
+    }
+
+    // Check if any element is a dict/mapping or None; those should be stored as a cell array.
+    bool force_cell = false;
+    for (nb::handle item : seq_obj) {
+        if (item.is_none() || nb::isinstance<nb::dict>(item)) {
+            force_cell = true;
+            break;
+        }
+    }
+
+    auto np = nb::module_::import_("numpy");
+    if (!force_cell) {
+        try {
+            nb::object arr = np.attr("asarray")(seq_obj);
+            nb::object dtype = arr.attr("dtype");
+            std::string kind = nb::cast<std::string>(dtype.attr("kind"));
+            if (kind != "O" && dtype.attr("fields").is_none()) {
+                return pyobject_to_matvar(name, arr, opts);
+            }
+        } catch (const nb::python_error&) {
+            // Ragged or heterogeneous sequence -> fall through to cell array
+        }
+    }
+
+    if (opts.mat_version == MAT_FT_MAT4) {
+        throw nb::value_error("MAT4 format does not support heterogeneous sequences (cell arrays)");
+    }
+
+    std::vector<size_t> dims = normalize_matlab_dims({n}, opts);
+    MatVarPtr cell(Mat_VarCreate(
+        name, MAT_C_CELL, MAT_T_CELL, static_cast<int>(dims.size()), dims.data(), nullptr, 0
+    ));
+    if (!cell) {
+        throw std::runtime_error("Failed to create MAT cell array from sequence");
+    }
+
+    size_t i = 0;
+    for (nb::handle item : seq_obj) {
+        MatVarPtr child = pyobject_to_matvar("", item, opts);
+        Mat_VarSetCell(cell.get(), static_cast<int>(i), child.get());
+        child.release();
+        ++i;
+    }
+    return cell;
+}
+
 MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOptions& opts) {
     auto np = nb::module_::import_("numpy");
     nb::object dtype = arr_obj.attr("dtype");
+
+    if (!dtype.attr("fields").is_none()) {
+        return structured_ndarray_to_matvar(name, std::move(arr_obj), opts);
+    }
+
     std::string kind = nb::cast<std::string>(dtype.attr("kind"));
     size_t itemsize = nb::cast<size_t>(dtype.attr("itemsize"));
+
+    if (kind == "O") {
+        return object_ndarray_to_cell(name, std::move(arr_obj), opts);
+    }
 
     if (kind == "U" || kind == "S") {
         nb::object flat = arr_obj.attr("ravel")("F");
@@ -333,7 +548,6 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
             if (kind == "S") {
                 nb::bytes b = nb::cast<nb::bytes>(item.attr("tobytes")());
                 std::string_view sv(b.c_str(), b.size());
-                // Strip trailing null bytes from fixed-width S dtype
                 while (!sv.empty() && sv.back() == '\0') {
                     sv.remove_suffix(1);
                 }
@@ -345,17 +559,10 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
         return create_char_rows(name, rows, opts);
     }
 
-    // Ensure native byte order and Fortran-contiguous layout
     nb::object native_dtype = dtype.attr("newbyteorder")("=");
     nb::object f_arr = np.attr("asfortranarray")(arr_obj, nb::arg("dtype") = native_dtype);
 
-    std::vector<size_t> raw_dims;
-    nb::tuple shape_tuple = nb::cast<nb::tuple>(f_arr.attr("shape"));
-    raw_dims.reserve(shape_tuple.size());
-    for (nb::handle d : shape_tuple) {
-        raw_dims.push_back(nb::cast<size_t>(d));
-    }
-    std::vector<size_t> dims = normalize_matlab_dims(raw_dims, opts);
+    std::vector<size_t> dims = normalize_matlab_dims(extract_shape(f_arr), opts);
 
     size_t num_elements = 1;
     for (size_t d : dims) {
@@ -364,7 +571,6 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
 
     if (kind == "b") {
         if (opts.mat_version == MAT_FT_MAT4) {
-            // MAT4 has no logical flag; store as double (or uint8)
             f_arr = np.attr("asfortranarray")(f_arr, nb::arg("dtype") = np.attr("float64"));
             kind = "f";
             itemsize = 8;
@@ -395,7 +601,6 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
         }
         if (itemsize == 8) {
             if (opts.mat_version == MAT_FT_MAT4) {
-                // MAT4 complex is double precision
                 f_arr = np.attr("asfortranarray")(f_arr, nb::arg("dtype") = np.attr("complex128"));
                 auto view = nb::cast<nb::ndarray<const std::complex<double>, nb::f_contig, nb::device::cpu>>(f_arr);
                 return create_complex_matvar<double>(
@@ -569,6 +774,14 @@ MatVarPtr pyobject_to_matvar(const char* name, nb::handle obj, const SaveOptions
         return create_char_rows(name, {s}, opts);
     }
 
+    if (nb::isinstance<nb::dict>(obj)) {
+        return dict_to_matvar(name, obj, opts);
+    }
+
+    if (nb::isinstance<nb::list>(obj) || nb::isinstance<nb::tuple>(obj)) {
+        return sequence_to_matvar(name, obj, opts);
+    }
+
     auto np = nb::module_::import_("numpy");
     nb::object ndarray_type = np.attr("ndarray");
     nb::object generic_type = np.attr("generic");
@@ -579,6 +792,10 @@ MatVarPtr pyobject_to_matvar(const char* name, nb::handle obj, const SaveOptions
 
     if (nb::isinstance(obj, ndarray_type)) {
         return ndarray_to_matvar(name, nb::borrow<nb::object>(obj), opts);
+    }
+
+    if (nb::hasattr(obj, "__array__")) {
+        return ndarray_to_matvar(name, np.attr("asarray")(obj), opts);
     }
 
     throw nb::type_error(
@@ -592,7 +809,7 @@ MatVarPtr pyobject_to_matvar(const char* name, nb::handle obj, const SaveOptions
 
 void savemat(
     const std::filesystem::path& filename,
-    const nb::dict& mdict,
+    const nb::object& mdict,
     bool appendmat,
     const std::string& format,
     bool long_field_names,
@@ -600,6 +817,10 @@ void savemat(
     const std::string& oned_as,
     std::optional<std::string> header
 ) {
+    if (!nb::hasattr(mdict, "items")) {
+        throw nb::type_error("mdict must be a mapping with an items() method");
+    }
+
     SaveOptions opts = parse_save_options(format, long_field_names, do_compression, oned_as);
 
     std::string filename_str = filename.string();
@@ -615,7 +836,11 @@ void savemat(
         throw std::runtime_error("Failed to create MAT file: " + filename_str);
     }
 
-    for (auto [key_h, val_h] : mdict) {
+    nb::object items = mdict.attr("items")();
+    for (nb::handle pair_h : items) {
+        nb::tuple pair = nb::cast<nb::tuple>(pair_h);
+        nb::handle key_h = pair[0];
+        nb::handle val_h = pair[1];
         if (!nb::isinstance<nb::str>(key_h)) {
             warn_skipped_name("Skipping non-string top-level key in mdict");
             continue;

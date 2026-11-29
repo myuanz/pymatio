@@ -10,7 +10,7 @@ namespace pymatio {
 
 void savemat(
     const std::filesystem::path& filename,
-    const nanobind::dict& mdict,
+    const nanobind::object& mdict,
     bool appendmat = true,
     const std::string& format = "5",
     bool long_field_names = false,

@@ -10,7 +10,9 @@ on:
       - '**.c'
       - 'xmake.lua'
       - 'CMakeLists.txt'
+      - 'cmake/**'
       - '*.yml'
+      - '.github/workflows/*.yml'
   pull_request:
     paths:
       - '**.toml'
@@ -20,7 +22,9 @@ on:
       - '**.c'
       - 'xmake.lua'
       - 'CMakeLists.txt'
+      - 'cmake/**'
       - '*.yml'
+      - '.github/workflows/*.yml'
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -36,48 +40,99 @@ on:
 
 jobs:
   build_wheels:
-    name: Build wheels on ${{ matrix.os }}
+    name: Build wheels (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
 
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - name: ubuntu-manylinux
+            os: ubuntu-latest
+            cibw_skip: "*-musllinux_*"
+          - name: ubuntu-musllinux
+            os: ubuntu-latest
+            cibw_skip: "*-manylinux_*"
+          - name: windows
+            os: windows-latest
+            cibw_skip: ""
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - name: Set cibuildwheel cache dir
+      - name: Set cache dirs
         shell: bash
-        run: echo "CIBW_CACHE_PATH=${GITHUB_WORKSPACE}/.cibw-cache" >> "$GITHUB_ENV"
+        run: |
+          WS_FWD="${GITHUB_WORKSPACE//\\//}"
+          echo "CIBW_CACHE_PATH=${GITHUB_WORKSPACE}/.cibw-cache" >> "$GITHUB_ENV"
+          echo "CPM_CACHE_DIR=${GITHUB_WORKSPACE}/.cpm-cache" >> "$GITHUB_ENV"
+          echo "DEPS_PREFIX_DIR=${GITHUB_WORKSPACE}/.deps-prefix" >> "$GITHUB_ENV"
+          echo "CPM_CACHE_DIR_FWD=${WS_FWD}/.cpm-cache" >> "$GITHUB_ENV"
+          echo "DEPS_PREFIX_DIR_FWD=${WS_FWD}/.deps-prefix" >> "$GITHUB_ENV"
 
       - name: Cache cibuildwheel tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.CIBW_CACHE_PATH }}
-          key: cibw-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'CMakeLists.txt', 'xmake.lua', '**/*.toml') }}
+          key: cibw-${{ matrix.name }}-${{ hashFiles('pyproject.toml', 'CMakeLists.txt', 'cmake/**', 'xmake.lua', '**/*.toml') }}
           restore-keys: |
-            cibw-${{ runner.os }}-
+            cibw-${{ matrix.name }}-
 
       - name: Cache CPM downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: ~/cpm-cache
-          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '**/CPM*.cmake') }}
+          path: ${{ env.CPM_CACHE_DIR }}
+          key: cpm-${{ matrix.name }}-${{ hashFiles('cmake/deps.cmake', 'cmake/CPM.cmake') }}
           restore-keys: |
-            ${{ runner.os }}-cpm-
+            cpm-${{ matrix.name }}-
+
+      - name: Cache prebuilt C/C++ deps
+        id: cache-deps
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.DEPS_PREFIX_DIR }}
+          key: deps-${{ matrix.name }}-${{ hashFiles('cmake/deps.cmake', 'cmake/deps/CMakeLists.txt', 'cmake/CPM.cmake') }}
 
       - uses: TheMrMilchmann/setup-msvc-dev@v4
         if: runner.os == 'Windows'
         with:
           arch: x64
-  
+
+      - name: Prebuild C/C++ deps (Windows)
+        if: runner.os == 'Windows' && steps.cache-deps.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          CPM_SOURCE_CACHE: ${{ env.CPM_CACHE_DIR_FWD }}
+        run: |
+          cmake -S cmake/deps -B "${RUNNER_TEMP}/deps-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${RUNNER_TEMP}/deps-build" -j 8 --target matio hdf5-static zlibstatic fmt
+          cmake --install "${RUNNER_TEMP}/deps-build" --component pymatio_deps --prefix "${DEPS_PREFIX_DIR_FWD}"
+          rm -rf "${RUNNER_TEMP}/deps-build"
+
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_CACHE_PATH: ${{ env.CIBW_CACHE_PATH }}
+          CIBW_SKIP: ${{ matrix.cibw_skip }}
+          CIBW_BEFORE_ALL_LINUX: >-
+            if [ ! -f /project/.deps-prefix/pymatio_deps_manifest.cmake ]; then
+              CPM_SOURCE_CACHE=/project/.cpm-cache cmake -S /project/cmake/deps -B /tmp/deps-build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release &&
+              cmake --build /tmp/deps-build -j 8 --target matio hdf5-static zlibstatic fmt &&
+              cmake --install /tmp/deps-build --component pymatio_deps --prefix /project/.deps-prefix &&
+              rm -rf /tmp/deps-build;
+            fi
+          CIBW_ENVIRONMENT_LINUX: >-
+            CMAKE_GENERATOR=Ninja
+            CMAKE_BUILD_PARALLEL_LEVEL=8
+            CPM_SOURCE_CACHE=/project/.cpm-cache
+            PYMATIO_DEPS_PREFIX=/project/.deps-prefix
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            CMAKE_GENERATOR=Ninja
+            CMAKE_BUILD_PARALLEL_LEVEL=8
+            CPM_SOURCE_CACHE=${{ env.CPM_CACHE_DIR_FWD }}
+            PYMATIO_DEPS_PREFIX=${{ env.DEPS_PREFIX_DIR_FWD }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
+          name: cibw-wheels-${{ matrix.name }}
           path: ./wheelhouse/*.whl
           retention-days: 7

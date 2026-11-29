@@ -22,3 +22,6 @@
 /.venv
 
 /.tox
+/.cpm-cache
+/.cibw-cache
+/.deps-prefix

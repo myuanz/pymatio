@@ -37,19 +37,31 @@ nb::dict make_placeholder(const matvar_t* matvar, const char* reason) {
     return placeholder;
 }
 
-nb::object make_empty_ndarray(const std::vector<ssize_t>& shape) {
-    auto np = nb::module_::import_("numpy");
-    return np.attr("empty")(
-        shape,
-        nb::arg("dtype") = np.attr("object_"),
-        nb::arg("order") = "F"
-    );
-}
+struct LoadContext {
+    bool simplify_cells = false;
+    bool is_mat73 = false;
+    const DebugLogger& logger;
+    nb::object np_empty;
+    nb::object np_object_dtype;
 
-nb::object make_empty_ndarray() {
-    std::vector<ssize_t> shape = {1, 1};
-    return make_empty_ndarray(shape);
-}
+    nb::object make_empty_ndarray(const std::vector<ssize_t>& shape) {
+        if (!np_empty.is_valid()) {
+            auto np = nb::module_::import_("numpy");
+            np_empty = np.attr("empty");
+            np_object_dtype = np.attr("object_");
+        }
+        return np_empty(
+            shape,
+            nb::arg("dtype") = np_object_dtype,
+            nb::arg("order") = "F"
+        );
+    }
+
+    nb::object make_empty_ndarray() {
+        std::vector<ssize_t> shape = {1, 1};
+        return make_empty_ndarray(shape);
+    }
+};
 
 bool is_unsupported_leaf(int class_type) {
     return class_type == MAT_C_OBJECT ||
@@ -115,24 +127,48 @@ std::string combine_var_type(const matvar_t* matvar) {
     return std::string("class type: ") + cls + " | data type: " + dt;
 }
 
+void free_c_buffer(void* ptr) noexcept {
+    std::free(ptr);
+}
+
 template <typename T>
 void delete_array(void* ptr) noexcept {
     delete[] static_cast<T*>(ptr);
 }
 
 template <typename T>
-nb::object make_f_contig_array_copy(const void* src, size_t num_elements, const std::vector<size_t>& shape) {
+nb::object make_f_contig_array(matvar_t* matvar, size_t num_elements, const std::vector<size_t>& shape) {
+    if (!matvar->mem_conserve && matvar->data != nullptr && num_elements > 0) {
+        auto* buf = static_cast<T*>(matvar->data);
+        nb::capsule owner(buf, &free_c_buffer);
+        matvar->data = nullptr;
+        nb::ndarray<nb::numpy, nb::f_contig, T> arr(buf, shape.size(), shape.data(), owner);
+        return arr.cast();
+    }
     auto* buf = new T[num_elements];
-    if (num_elements > 0) {
-        std::memcpy(buf, src, num_elements * sizeof(T));
+    if (num_elements > 0 && matvar->data != nullptr) {
+        std::memcpy(buf, matvar->data, num_elements * sizeof(T));
     }
     nb::capsule owner(buf, &delete_array<T>);
     nb::ndarray<nb::numpy, nb::f_contig, T> arr(buf, shape.size(), shape.data(), owner);
     return arr.cast();
 }
 
-nb::object make_f_contig_bool_array_from_uint8(const uint8_t* src, size_t num_elements, const std::vector<size_t>& shape) {
+nb::object make_f_contig_bool_array(matvar_t* matvar, size_t num_elements, const std::vector<size_t>& shape) {
+    static_assert(sizeof(bool) == sizeof(uint8_t), "bool must be 1 byte");
+    if (!matvar->mem_conserve && matvar->data != nullptr && num_elements > 0) {
+        auto* raw = static_cast<uint8_t*>(matvar->data);
+        for (size_t i = 0; i < num_elements; ++i) {
+            raw[i] = raw[i] != 0 ? 1 : 0;
+        }
+        auto* buf = reinterpret_cast<bool*>(raw);
+        nb::capsule owner(buf, &free_c_buffer);
+        matvar->data = nullptr;
+        nb::ndarray<nb::numpy, nb::f_contig, bool> arr(buf, shape.size(), shape.data(), owner);
+        return arr.cast();
+    }
     auto* buf = new bool[num_elements];
+    auto* src = static_cast<const uint8_t*>(matvar->data);
     for (size_t i = 0; i < num_elements; ++i) {
         buf[i] = src[i] != 0;
     }
@@ -185,9 +221,7 @@ std::vector<std::string> deduplicate_fieldnames(char* const* fieldnames, unsigne
 nb::object matvar_to_pyobject(
     matvar_t* matvar,
     int indent,
-    bool simplify_cells,
-    bool is_mat73,
-    const DebugLogger& logger
+    LoadContext& ctx
 );
 
 nb::object handle_numeric(matvar_t* matvar, bool simplify_cells) {
@@ -312,30 +346,28 @@ nb::object handle_numeric(matvar_t* matvar, bool simplify_cells) {
 
     switch (matvar->data_type) {
         case MAT_T_DOUBLE:
-            return make_f_contig_array_copy<double>(matvar->data, num_elements, shape);
+            return make_f_contig_array<double>(matvar, num_elements, shape);
         case MAT_T_SINGLE:
-            return make_f_contig_array_copy<float>(matvar->data, num_elements, shape);
+            return make_f_contig_array<float>(matvar, num_elements, shape);
         case MAT_T_INT8:
-            return make_f_contig_array_copy<int8_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<int8_t>(matvar, num_elements, shape);
         case MAT_T_UINT8:
             if (matvar->isLogical) {
-                return make_f_contig_bool_array_from_uint8(
-                    static_cast<const uint8_t*>(matvar->data), num_elements, shape
-                );
+                return make_f_contig_bool_array(matvar, num_elements, shape);
             }
-            return make_f_contig_array_copy<uint8_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<uint8_t>(matvar, num_elements, shape);
         case MAT_T_INT16:
-            return make_f_contig_array_copy<int16_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<int16_t>(matvar, num_elements, shape);
         case MAT_T_UINT16:
-            return make_f_contig_array_copy<uint16_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<uint16_t>(matvar, num_elements, shape);
         case MAT_T_INT32:
-            return make_f_contig_array_copy<int32_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<int32_t>(matvar, num_elements, shape);
         case MAT_T_UINT32:
-            return make_f_contig_array_copy<uint32_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<uint32_t>(matvar, num_elements, shape);
         case MAT_T_INT64:
-            return make_f_contig_array_copy<int64_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<int64_t>(matvar, num_elements, shape);
         case MAT_T_UINT64:
-            return make_f_contig_array_copy<uint64_t>(matvar->data, num_elements, shape);
+            return make_f_contig_array<uint64_t>(matvar, num_elements, shape);
         default:
             throw std::runtime_error("Unsupported MAT data type: " + std::to_string(matvar->data_type));
     }
@@ -344,9 +376,7 @@ nb::object handle_numeric(matvar_t* matvar, bool simplify_cells) {
 nb::object matvar_to_numpy_cell(
     matvar_t* matvar,
     int indent,
-    bool simplify_cells,
-    bool is_mat73,
-    const DebugLogger& logger
+    LoadContext& ctx
 ) {
     if (!matvar || matvar->class_type != MAT_C_CELL) {
         throw std::runtime_error("Invalid matvar or not a cell array");
@@ -354,7 +384,7 @@ nb::object matvar_to_numpy_cell(
 
     std::vector<ssize_t> shape(matvar->dims, matvar->dims + matvar->rank);
 
-    bool can_simplify = simplify_cells &&
+    bool can_simplify = ctx.simplify_cells &&
                         (matvar->rank == 2) &&
                         (shape[0] == 1 || shape[1] == 1);
 
@@ -366,14 +396,14 @@ nb::object matvar_to_numpy_cell(
     for (const auto& dim : shape) {
         total_elements *= static_cast<size_t>(dim);
     }
-    logger.log_indent(indent, "cell total_elements: {:d}", total_elements);
-    logger.log_indent(indent, "rank: {:d}", matvar->rank);
+    ctx.logger.log_indent(indent, "cell total_elements: {:d}", total_elements);
+    ctx.logger.log_indent(indent, "rank: {:d}", matvar->rank);
 
-    if (total_elements == 1 && simplify_cells) {
-        return matvar_to_pyobject(Mat_VarGetCell(matvar, 0), indent + 2, simplify_cells, is_mat73, logger);
+    if (total_elements == 1 && ctx.simplify_cells) {
+        return matvar_to_pyobject(Mat_VarGetCell(matvar, 0), indent + 2, ctx);
     }
 
-    nb::object cell_array = make_empty_ndarray(shape);
+    nb::object cell_array = ctx.make_empty_ndarray(shape);
 
     matvar_t** cells = nullptr;
     if (matvar->data != nullptr && total_elements > 0) {
@@ -384,10 +414,10 @@ nb::object matvar_to_numpy_cell(
     try {
         for (size_t i = 0; i < total_elements; ++i) {
             nb::object obj = nb::none();
-            logger.log_indent(indent, "set item {:d}", i);
+            ctx.logger.log_indent(indent, "set item {:d}", i);
 
             if (cells != nullptr && cells[i]) {
-                obj = matvar_to_pyobject(cells[i], indent + 2, simplify_cells, is_mat73, logger);
+                obj = matvar_to_pyobject(cells[i], indent + 2, ctx);
             }
             cell_array_reshaped.attr("__setitem__")(i, obj);
         }
@@ -406,15 +436,13 @@ nb::object matvar_to_numpy_cell(
 nb::object matvar_to_pyobject(
     matvar_t* matvar,
     int indent,
-    bool simplify_cells,
-    bool is_mat73,
-    const DebugLogger& logger
+    LoadContext& ctx
 ) {
     if (matvar == nullptr) {
         return nb::none();
     }
 
-    logger.log_indent(indent, "matvar {:s}", combine_var_type(matvar));
+    ctx.logger.log_indent(indent, "matvar {:s}", combine_var_type(matvar));
 
     switch (matvar->class_type) {
         case MAT_C_DOUBLE:
@@ -427,7 +455,7 @@ nb::object matvar_to_pyobject(
         case MAT_C_UINT32:
         case MAT_C_INT64:
         case MAT_C_UINT64:
-            return handle_numeric(matvar, simplify_cells);
+            return handle_numeric(matvar, ctx.simplify_cells);
         case MAT_C_EMPTY:
             return nb::none();
         case MAT_C_STRUCT: {
@@ -436,10 +464,10 @@ nb::object matvar_to_pyobject(
                 throw std::runtime_error("Malformed MAT_C_STRUCT variable: " + std::string(name));
             }
             if (!matvar->data || !matvar->internal->fieldnames) {
-                if (simplify_cells) {
+                if (ctx.simplify_cells) {
                     return nb::dict();
                 }
-                return make_empty_ndarray();
+                return ctx.make_empty_ndarray();
             }
 
             size_t total_elements = 1;
@@ -451,7 +479,7 @@ nb::object matvar_to_pyobject(
                 matvar->internal->fieldnames, matvar->internal->num_fields
             );
 
-            if (!simplify_cells && matvar->internal->num_fields > 0 && total_elements > 0) {
+            if (!ctx.simplify_cells && matvar->internal->num_fields > 0 && total_elements > 0) {
                 for (unsigned field_index = 0; field_index < matvar->internal->num_fields; ++field_index) {
                     for (size_t struct_index = 0; struct_index < total_elements; ++struct_index) {
                         matvar_t* field_var = Mat_VarGetStructFieldByIndex(matvar, field_index, struct_index);
@@ -466,19 +494,19 @@ nb::object matvar_to_pyobject(
 
             bool is_vector_struct_array =
                 (matvar->rank == 2) && (matvar->dims[0] == 1 || matvar->dims[1] == 1);
-            if (is_mat73 && !simplify_cells && total_elements > 1 && is_vector_struct_array) {
+            if (ctx.is_mat73 && !ctx.simplify_cells && total_elements > 1 && is_vector_struct_array) {
                 nb::dict struct_dict;
-                logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
+                ctx.logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
                 for (unsigned field_index = 0; field_index < matvar->internal->num_fields; ++field_index) {
                     const std::string& field_name = field_names[field_index];
-                    logger.log_indent(indent, "field_name: {:s}", field_name);
+                    ctx.logger.log_indent(indent, "field_name: {:s}", field_name);
 
                     nb::list field_values;
                     for (size_t struct_index = 0; struct_index < total_elements; ++struct_index) {
                         matvar_t* field_var = Mat_VarGetStructFieldByIndex(matvar, field_index, struct_index);
                         if (field_var) {
                             field_values.append(
-                                matvar_to_pyobject(field_var, indent + 2, simplify_cells, is_mat73, logger)
+                                matvar_to_pyobject(field_var, indent + 2, ctx)
                             );
                         } else {
                             field_values.append(nb::none());
@@ -491,16 +519,16 @@ nb::object matvar_to_pyobject(
 
             auto make_struct_dict = [&](size_t struct_index) -> nb::dict {
                 nb::dict struct_dict;
-                logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
+                ctx.logger.log_indent(indent, "matvar->internal->num_fields: {:d}", matvar->internal->num_fields);
                 for (unsigned i = 0; i < matvar->internal->num_fields; ++i) {
                     const std::string& field_name = field_names[i];
                     matvar_t* field_var = Mat_VarGetStructFieldByIndex(matvar, i, struct_index);
-                    logger.log_indent(indent, "field_name: {:s}", field_name);
+                    ctx.logger.log_indent(indent, "field_name: {:s}", field_name);
 
                     nb::str key(field_name.c_str(), field_name.size());
                     if (field_var) {
                         struct_dict[key] =
-                            matvar_to_pyobject(field_var, indent + 2, simplify_cells, is_mat73, logger);
+                            matvar_to_pyobject(field_var, indent + 2, ctx);
                     } else {
                         struct_dict[key] = nb::none();
                     }
@@ -509,7 +537,7 @@ nb::object matvar_to_pyobject(
             };
 
             if (total_elements == 0) {
-                if (simplify_cells) {
+                if (ctx.simplify_cells) {
                     return nb::list();
                 }
                 std::vector<ssize_t> shape;
@@ -517,14 +545,14 @@ nb::object matvar_to_pyobject(
                 for (int i = 0; i < matvar->rank; ++i) {
                     shape.push_back(static_cast<ssize_t>(matvar->dims[i]));
                 }
-                return make_empty_ndarray(shape);
+                return ctx.make_empty_ndarray(shape);
             }
 
             if (total_elements == 1) {
                 return make_struct_dict(0);
             }
 
-            bool can_simplify = simplify_cells &&
+            bool can_simplify = ctx.simplify_cells &&
                                 (matvar->rank == 2) &&
                                 (matvar->dims[0] == 1 || matvar->dims[1] == 1);
             if (can_simplify) {
@@ -541,7 +569,7 @@ nb::object matvar_to_pyobject(
                 shape.push_back(static_cast<ssize_t>(matvar->dims[i]));
             }
 
-            nb::object struct_array = make_empty_ndarray(shape);
+            nb::object struct_array = ctx.make_empty_ndarray(shape);
             nb::object struct_array_reshaped = struct_array.attr("ravel")("F");
             for (size_t i = 0; i < total_elements; ++i) {
                 struct_array_reshaped.attr("__setitem__")(i, make_struct_dict(i));
@@ -549,7 +577,7 @@ nb::object matvar_to_pyobject(
             return struct_array;
         }
         case MAT_C_CELL:
-            return matvar_to_numpy_cell(matvar, indent, simplify_cells, is_mat73, logger);
+            return matvar_to_numpy_cell(matvar, indent, ctx);
         case MAT_C_CHAR: {
             if (!matvar->data || matvar->nbytes == 0) {
                 return nb::str("");
@@ -557,7 +585,7 @@ nb::object matvar_to_pyobject(
 
             auto decode_row = [&](std::string_view raw_str) -> nb::object {
                 std::string utf8_str = pymatio::string_to_utf8(matvar->data_type, raw_str);
-                logger.log_indent(indent + 2, "MAT_C_CHAR matvar->data: `{:s}`", utf8_str);
+                ctx.logger.log_indent(indent + 2, "MAT_C_CHAR matvar->data: `{:s}`", utf8_str);
                 return nb::str(utf8_str.data(), utf8_str.size());
             };
 
@@ -636,6 +664,7 @@ nb::dict loadmat(
     }
 
     bool is_mat73 = matfp->version == MAT_FT_MAT73;
+    LoadContext ctx{simplify_cells, is_mat73, logger, {}, {}};
     nb::dict mat_dict;
 
     if (requested_names.has_value()) {
@@ -651,7 +680,7 @@ nb::dict loadmat(
             try {
                 logger.log("in matvar->name: {:s}", req_name);
                 mat_dict[nb::str(req_name.c_str(), req_name.size())] =
-                    matvar_to_pyobject(matvar.get(), 0, simplify_cells, is_mat73, logger);
+                    matvar_to_pyobject(matvar.get(), 0, ctx);
                 logger.log("out matvar->name: {:s}", req_name);
             } catch (const std::exception& e) {
                 logger.log("Error processing variable '{:s}': {:s}", req_name, e.what());
@@ -682,7 +711,7 @@ nb::dict loadmat(
         }
         try {
             logger.log("in matvar->name: {:s}", name);
-            mat_dict[name] = matvar_to_pyobject(matvar.get(), 0, simplify_cells, is_mat73, logger);
+            mat_dict[name] = matvar_to_pyobject(matvar.get(), 0, ctx);
             logger.log("out matvar->name: {:s}", name);
         } catch (const std::exception& e) {
             logger.log("Error processing variable '{:s}': {:s}", name, e.what());

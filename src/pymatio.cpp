@@ -658,12 +658,51 @@ nb::dict loadmat(
 
     auto requested_names = parse_variable_names(variable_names);
 
-    MatFilePtr matfp(Mat_Open(filename_str.c_str(), MAT_ACC_RDONLY));
+    const bool needs_hdf5_lock = pymatio::is_mat73_file(filename_str);
+    MatFilePtr matfp;
+    {
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (needs_hdf5_lock) {
+            h5_lock.lock();
+        }
+        matfp.reset(Mat_Open(filename_str.c_str(), MAT_ACC_RDONLY));
+    }
     if (!matfp) {
         throw std::runtime_error("Failed to open MAT file: " + filename_str);
     }
 
-    bool is_mat73 = matfp->version == MAT_FT_MAT73;
+    const bool is_mat73 = (matfp->version == MAT_FT_MAT73);
+    const bool lock_hdf5 = needs_hdf5_lock || is_mat73;
+    auto close_matfp = [&]() {
+        if (!matfp) {
+            return;
+        }
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (lock_hdf5) {
+            h5_lock.lock();
+        }
+        matfp.reset();
+    };
+    struct MatCloseGuard {
+        decltype(close_matfp)& fn;
+        ~MatCloseGuard() { fn(); }
+    } close_guard{close_matfp};
+
+    auto free_matvar_locked = [&](MatVarPtr& v) {
+        if (!v) {
+            return;
+        }
+        if (lock_hdf5) {
+            nb::gil_scoped_release release;
+            std::lock_guard<std::mutex> h5_lock(pymatio::hdf5_mutex());
+            v.reset();
+        } else {
+            v.reset();
+        }
+    };
+
     LoadContext ctx{simplify_cells, is_mat73, logger, {}, {}};
     nb::dict mat_dict;
 
@@ -673,7 +712,20 @@ nb::dict loadmat(
             if (!seen.insert(req_name).second) {
                 continue;
             }
-            MatVarPtr matvar(Mat_VarRead(matfp.get(), req_name.c_str()));
+            MatVarPtr matvar;
+            struct VarGuard {
+                MatVarPtr& v;
+                decltype(free_matvar_locked)& fn;
+                ~VarGuard() { fn(v); }
+            } var_guard{matvar, free_matvar_locked};
+            {
+                nb::gil_scoped_release release;
+                std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+                if (lock_hdf5) {
+                    h5_lock.lock();
+                }
+                matvar.reset(Mat_VarRead(matfp.get(), req_name.c_str()));
+            }
             if (!matvar) {
                 continue;
             }
@@ -694,7 +746,20 @@ nb::dict loadmat(
     std::string name_storage;
 
     while (true) {
-        MatVarPtr matvar(Mat_VarReadNext(matfp.get()));
+        MatVarPtr matvar;
+        struct VarGuard {
+            MatVarPtr& v;
+            decltype(free_matvar_locked)& fn;
+            ~VarGuard() { fn(v); }
+        } var_guard{matvar, free_matvar_locked};
+        {
+            nb::gil_scoped_release release;
+            std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+            if (lock_hdf5) {
+                h5_lock.lock();
+            }
+            matvar.reset(Mat_VarReadNext(matfp.get()));
+        }
         if (!matvar) {
             break;
         }
@@ -720,6 +785,97 @@ nb::dict loadmat(
     }
 
     return mat_dict;
+}
+
+const char* matio_class_to_whosmat_name(int class_type) {
+    switch (class_type) {
+        case MAT_C_CELL: return "cell";
+        case MAT_C_STRUCT: return "struct";
+        case MAT_C_OBJECT: return "object";
+        case MAT_C_CHAR: return "char";
+        case MAT_C_SPARSE: return "sparse";
+        case MAT_C_DOUBLE: return "double";
+        case MAT_C_SINGLE: return "single";
+        case MAT_C_INT8: return "int8";
+        case MAT_C_UINT8: return "uint8";
+        case MAT_C_INT16: return "int16";
+        case MAT_C_UINT16: return "uint16";
+        case MAT_C_INT32: return "int32";
+        case MAT_C_UINT32: return "uint32";
+        case MAT_C_INT64: return "int64";
+        case MAT_C_UINT64: return "uint64";
+        case MAT_C_FUNCTION: return "function";
+        case MAT_C_OPAQUE: return "opaque";
+        default: return "unknown";
+    }
+}
+
+nb::list whosmat(const std::filesystem::path& filename, bool appendmat = true) {
+    std::filesystem::path resolved = filename;
+    if (!std::filesystem::exists(resolved) && appendmat) {
+        std::string s = resolved.string();
+        if (s.size() < 4 || s.compare(s.size() - 4, 4, ".mat") != 0) {
+            std::filesystem::path with_ext(s + ".mat");
+            if (std::filesystem::exists(with_ext)) {
+                resolved = std::move(with_ext);
+            }
+        }
+    }
+    const std::string filename_str = resolved.string();
+    if (!std::filesystem::exists(resolved)) {
+        PyErr_SetString(PyExc_FileNotFoundError, ("No such MAT file: " + filename_str).c_str());
+        throw nb::python_error();
+    }
+
+    struct VarInfo {
+        std::string name;
+        std::vector<size_t> shape;
+        const char* data_class;
+    };
+    std::vector<VarInfo> infos;
+
+    {
+        nb::gil_scoped_release release;
+        const bool needs_hdf5_lock = pymatio::is_mat73_file(filename_str);
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (needs_hdf5_lock) {
+            h5_lock.lock();
+        }
+        MatFilePtr matfp(Mat_Open(filename_str.c_str(), MAT_ACC_RDONLY));
+        if (!matfp) {
+            throw std::runtime_error("Failed to open MAT file: " + filename_str);
+        }
+        if (!needs_hdf5_lock && matfp->version == MAT_FT_MAT73) {
+            h5_lock.lock();
+        }
+        while (true) {
+            MatVarPtr matvar(Mat_VarReadNextInfo(matfp.get()));
+            if (!matvar) {
+                break;
+            }
+            VarInfo info;
+            info.name = matvar->name ? std::string(matvar->name) : std::string();
+            if (matvar->dims && matvar->rank > 0) {
+                info.shape.assign(matvar->dims, matvar->dims + matvar->rank);
+            }
+            info.data_class = matio_class_to_whosmat_name(matvar->class_type);
+            infos.push_back(std::move(info));
+        }
+    }
+
+    nb::list out;
+    for (const auto& info : infos) {
+        nb::list dims_list;
+        for (size_t d : info.shape) {
+            dims_list.append(nb::int_(d));
+        }
+        out.append(nb::make_tuple(
+            nb::str(info.name.c_str(), info.name.size()),
+            nb::tuple(dims_list),
+            nb::str(info.data_class)
+        ));
+    }
+    return out;
 }
 
 nb::tuple get_library_version() {
@@ -755,6 +911,15 @@ NB_MODULE(libpymatio, m) {
         nb::arg("do_compression") = false,
         nb::arg("oned_as") = "row",
         nb::arg("header") = nb::none()
+    );
+
+    m.def(
+        "whosmat",
+        &whosmat,
+        "List variables inside a MAT file without loading their data",
+        nb::arg("filename"),
+        nb::kw_only(),
+        nb::arg("appendmat") = true
     );
 
     m.def("get_library_version", &get_library_version, "Get the version of the library.");

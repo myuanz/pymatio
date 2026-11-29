@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,6 +16,29 @@
 #include <vector>
 
 namespace pymatio {
+
+// HDF5 is built without HDF5_ENABLE_THREADSAFE to avoid single-thread lock overhead;
+// serialize MAT7.3 / HDF5 C calls with this mutex while allowing MAT4/MAT5 C I/O
+// to run lock-free with the Python GIL released.
+inline std::mutex& hdf5_mutex() {
+    static std::mutex mtx;
+    return mtx;
+}
+
+inline bool is_mat73_file(const std::string& path) {
+    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) {
+        return false;
+    }
+    char hdr[128] = {};
+    size_t n = std::fread(hdr, 1, sizeof(hdr), fp);
+    std::fclose(fp);
+    if (n >= 4 && std::memcmp(hdr, "\x89HDF", 4) == 0) {
+        return true;
+    }
+    std::string_view sv(hdr, n);
+    return sv.find("MATLAB 7.3") != std::string_view::npos;
+}
 
 namespace detail {
 

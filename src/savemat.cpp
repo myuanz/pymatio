@@ -830,10 +830,36 @@ void savemat(
     }
 
     const char* hdr_ptr = header.has_value() ? header->c_str() : nullptr;
-    MatFilePtr matfp(Mat_CreateVer(filename_str.c_str(), hdr_ptr, opts.mat_version));
+    const bool lock_hdf5 = (opts.mat_version == MAT_FT_MAT73);
+
+    MatFilePtr matfp;
+    {
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (lock_hdf5) {
+            h5_lock.lock();
+        }
+        matfp.reset(Mat_CreateVer(filename_str.c_str(), hdr_ptr, opts.mat_version));
+    }
     if (!matfp) {
         throw std::runtime_error("Failed to create MAT file: " + filename_str);
     }
+
+    auto close_matfp = [&]() {
+        if (!matfp) {
+            return;
+        }
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (lock_hdf5) {
+            h5_lock.lock();
+        }
+        matfp.reset();
+    };
+    struct MatCloseGuard {
+        decltype(close_matfp)& fn;
+        ~MatCloseGuard() { fn(); }
+    } close_guard{close_matfp};
 
     nb::object items = mdict.attr("items")();
     for (nb::handle pair_h : items) {
@@ -852,7 +878,15 @@ void savemat(
         if (!matvar) {
             throw std::runtime_error(format_str("Failed to convert variable '{}' to matvar", name));
         }
-        int err = Mat_VarWrite(matfp.get(), matvar.get(), opts.compression);
+        int err = 0;
+        {
+            nb::gil_scoped_release release;
+            std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+            if (lock_hdf5) {
+                h5_lock.lock();
+            }
+            err = Mat_VarWrite(matfp.get(), matvar.get(), opts.compression);
+        }
         if (err != 0) {
             throw std::runtime_error(
                 format_str("Mat_VarWrite failed for variable '{}' (error code {})", name, err)

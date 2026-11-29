@@ -8,7 +8,6 @@
 #include <nanobind/stl/vector.h>
 
 #include <matio.h>
-#include <fmt/format.h>
 
 #include <algorithm>
 #include <cctype>
@@ -59,7 +58,7 @@ SaveOptions parse_save_options(
         opts.max_name_len = 31;
     } else {
         throw nb::value_error(
-            fmt::format("Unsupported MAT format '{}': expected '5', '7.3', or '4'", format).c_str()
+            format_str("Unsupported MAT format '{}': expected '5', '7.3', or '4'", format).c_str()
         );
     }
 
@@ -69,7 +68,7 @@ SaveOptions parse_save_options(
         opts.oned_as_column = true;
     } else {
         throw nb::value_error(
-            fmt::format("Invalid oned_as '{}': expected 'row' or 'column'", oned_as).c_str()
+            format_str("Invalid oned_as '{}': expected 'row' or 'column'", oned_as).c_str()
         );
     }
 
@@ -95,13 +94,13 @@ bool check_matlab_name(const std::string& name, const SaveOptions& opts, bool is
     unsigned char first = static_cast<unsigned char>(name[0]);
     if (first == '_' || std::isdigit(first)) {
         return warn_skipped_name(
-            fmt::format("Starting field name with a {} ({}) is not valid in MATLAB; skipping",
+            format_str("Starting field name with a {} ({}) is not valid in MATLAB; skipping",
                         first == '_' ? "underscore" : "digit", name)
         );
     }
     if (is_field && name.size() > opts.max_name_len) {
         throw nb::value_error(
-            fmt::format(
+            format_str(
                 "Field name '{}' exceeds maximum length {} (set long_field_names=True for up to 63)",
                 name, opts.max_name_len
             ).c_str()
@@ -612,7 +611,7 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
                 name, MAT_C_SINGLE, MAT_T_SINGLE, dims, view.data(), num_elements
             );
         }
-        throw nb::type_error(fmt::format("Unsupported complex itemsize: {}", itemsize).c_str());
+        throw nb::type_error(format_str("Unsupported complex itemsize: {}", itemsize).c_str());
     }
 
     matio_classes cls = MAT_C_EMPTY;
@@ -630,7 +629,7 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
             cls = MAT_C_SINGLE;
             mtype = MAT_T_SINGLE;
         } else {
-            throw nb::type_error(fmt::format("Unsupported float itemsize: {}", itemsize).c_str());
+            throw nb::type_error(format_str("Unsupported float itemsize: {}", itemsize).c_str());
         }
     } else if (kind == "i") {
         if (itemsize == 1) {
@@ -652,7 +651,7 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
                 mtype = MAT_T_INT64;
             }
         } else {
-            throw nb::type_error(fmt::format("Unsupported signed int itemsize: {}", itemsize).c_str());
+            throw nb::type_error(format_str("Unsupported signed int itemsize: {}", itemsize).c_str());
         }
     } else if (kind == "u") {
         if (itemsize == 1) {
@@ -674,10 +673,10 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
                 mtype = MAT_T_UINT64;
             }
         } else {
-            throw nb::type_error(fmt::format("Unsupported unsigned int itemsize: {}", itemsize).c_str());
+            throw nb::type_error(format_str("Unsupported unsigned int itemsize: {}", itemsize).c_str());
         }
     } else {
-        throw nb::type_error(fmt::format("Unsupported numpy dtype kind: '{}'", kind).c_str());
+        throw nb::type_error(format_str("Unsupported numpy dtype kind: '{}'", kind).c_str());
     }
 
     auto view = nb::cast<nb::ndarray<nb::ro, nb::f_contig, nb::device::cpu>>(f_arr);
@@ -686,7 +685,7 @@ MatVarPtr ndarray_to_matvar(const char* name, nb::object arr_obj, const SaveOpti
         name, cls, mtype, static_cast<int>(dims.size()), dims.data(), data_ptr, 0
     ));
     if (!var) {
-        throw std::runtime_error(fmt::format("Failed to create MAT variable '{}'", name ? name : ""));
+        throw std::runtime_error(format_str("Failed to create MAT variable '{}'", name ? name : ""));
     }
     return var;
 }
@@ -799,7 +798,7 @@ MatVarPtr pyobject_to_matvar(const char* name, nb::handle obj, const SaveOptions
     }
 
     throw nb::type_error(
-        fmt::format("Unsupported type for savemat variable '{}': {}",
+        format_str("Unsupported type for savemat variable '{}': {}",
                     name ? name : "<unnamed>",
                     nb::cast<std::string>(nb::str(obj.type()))).c_str()
     );
@@ -851,12 +850,12 @@ void savemat(
         }
         MatVarPtr matvar = pyobject_to_matvar(name.c_str(), val_h, opts);
         if (!matvar) {
-            throw std::runtime_error(fmt::format("Failed to convert variable '{}' to matvar", name));
+            throw std::runtime_error(format_str("Failed to convert variable '{}' to matvar", name));
         }
         int err = Mat_VarWrite(matfp.get(), matvar.get(), opts.compression);
         if (err != 0) {
             throw std::runtime_error(
-                fmt::format("Mat_VarWrite failed for variable '{}' (error code {})", name, err)
+                format_str("Mat_VarWrite failed for variable '{}' (error code {})", name, err)
             );
         }
     }

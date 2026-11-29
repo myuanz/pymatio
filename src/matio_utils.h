@@ -1,18 +1,61 @@
 #pragma once
 
 #include <matio.h>
-#include <fmt/format.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
-#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace pymatio {
+
+namespace detail {
+
+inline std::string to_format_string(const std::string& v) { return v; }
+inline std::string to_format_string(std::string_view v) { return std::string(v); }
+inline std::string to_format_string(const char* v) { return v ? std::string(v) : std::string(); }
+inline std::string to_format_string(char v) { return std::string(1, v); }
+template <typename T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+inline std::string to_format_string(T v) {
+    return std::to_string(v);
+}
+
+inline void format_append(std::string& out, std::string_view fmt_str) {
+    out.append(fmt_str);
+}
+
+template <typename First, typename... Rest>
+inline void format_append(std::string& out, std::string_view fmt_str, First&& first, Rest&&... rest) {
+    size_t open = fmt_str.find('{');
+    if (open == std::string_view::npos) {
+        out.append(fmt_str);
+        return;
+    }
+    size_t close = fmt_str.find('}', open + 1);
+    if (close == std::string_view::npos) {
+        out.append(fmt_str);
+        return;
+    }
+    out.append(fmt_str.substr(0, open));
+    out.append(to_format_string(std::forward<First>(first)));
+    format_append(out, fmt_str.substr(close + 1), std::forward<Rest>(rest)...);
+}
+
+}  // namespace detail
+
+template <typename... Args>
+inline std::string format_str(std::string_view fmt_str, Args&&... args) {
+    std::string out;
+    out.reserve(fmt_str.size() + 32);
+    detail::format_append(out, fmt_str, std::forward<Args>(args)...);
+    return out;
+}
 
 struct MatFileDeleter {
     void operator()(mat_t* fp) const noexcept {
@@ -44,13 +87,13 @@ struct DebugLogger {
         if (!enabled) {
             return;
         }
-        try {
-            std::string formatted = fmt::format(fmt::runtime(fmt_str), std::forward<Args>(args)...);
-            fmt::println("{:{}}{}", "", indent, formatted);
-        } catch (const fmt::format_error& e) {
-            std::cerr << "Format error in DebugLogger: " << e.what() << "\n"
-                      << "Format string: " << fmt_str << "\n";
+        std::string line;
+        if (indent > 0) {
+            line.assign(static_cast<size_t>(indent), ' ');
         }
+        detail::format_append(line, fmt_str, std::forward<Args>(args)...);
+        line.push_back('\n');
+        std::fwrite(line.data(), 1, line.size(), stdout);
     }
 
     template <typename... Args>

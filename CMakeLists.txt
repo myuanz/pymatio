@@ -203,7 +203,6 @@ else()
   set(PYMATIO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
   target_link_libraries(libpymatio PRIVATE
-    fmt
     zlib-static
     ${HDF5_LIBRARY_NAME}
     matio

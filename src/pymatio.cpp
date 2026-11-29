@@ -175,7 +175,7 @@ std::vector<std::string> deduplicate_fieldnames(char* const* fieldnames, unsigne
         if (count == 0) {
             unique_names.push_back(base);
         } else {
-            unique_names.push_back(fmt::format("_{}_{}", count, base));
+            unique_names.push_back(pymatio::format_str("_{}_{}", count, base));
         }
         ++count;
     }
@@ -655,7 +655,7 @@ nb::dict loadmat(
                 logger.log("out matvar->name: {:s}", req_name);
             } catch (const std::exception& e) {
                 logger.log("Error processing variable '{:s}': {:s}", req_name, e.what());
-                throw std::runtime_error(fmt::format("Error processing variable '{}': {}", req_name, e.what()));
+                throw std::runtime_error(pymatio::format_str("Error processing variable '{}': {}", req_name, e.what()));
             }
         }
         return mat_dict;
@@ -677,7 +677,7 @@ nb::dict loadmat(
             ) < 0) {
                 throw nb::python_error();
             }
-            name_storage = fmt::format("__unnamed_{}__", unnamed_index++);
+            name_storage = pymatio::format_str("__unnamed_{}__", unnamed_index++);
             name = name_storage.c_str();
         }
         try {
@@ -686,7 +686,7 @@ nb::dict loadmat(
             logger.log("out matvar->name: {:s}", name);
         } catch (const std::exception& e) {
             logger.log("Error processing variable '{:s}': {:s}", name, e.what());
-            throw std::runtime_error(fmt::format("Error processing variable '{}': {}", name, e.what()));
+            throw std::runtime_error(pymatio::format_str("Error processing variable '{}': {}", name, e.what()));
         }
     }
 

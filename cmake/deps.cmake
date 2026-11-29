@@ -1,4 +1,4 @@
-# Shared CPM dependency definitions for ZLIB, HDF5, matio, and fmt.
+# Shared CPM dependency definitions for ZLIB, HDF5, and matio.
 # Included either by cmake/deps/CMakeLists.txt (standalone prebuild)
 # or by the root CMakeLists.txt (fallback when PYMATIO_DEPS_PREFIX is not set).
 
@@ -41,6 +41,10 @@ set(ZLIB_INCLUDE_DIR "${ZLIB_SOURCE_DIR}" CACHE STRING "Zlib include dir" FORCE)
 
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
 
+# Disable HDF5 2.0 C99 _Complex conversion tables (~400 KiB on GCC); matio uses its
+# own split-complex representation and does not need HDF5 C99 complex types.
+set(H5_HAVE_COMPLEX_H 0 CACHE INTERNAL "Disable C99 complex in HDF5")
+
 CPMAddPackage(
   NAME HDF5
   GITHUB_REPOSITORY HDFGroup/hdf5
@@ -54,6 +58,8 @@ CPMAddPackage(
     "BUILD_TESTING OFF"
     "HDF5_ENABLE_SZIP_ENCODING OFF"
     "HDF5_ENABLE_SZIP_SUPPORT OFF"
+    "HDF5_ENABLE_DEPRECATED_SYMBOLS OFF"
+    "HDF5_ENABLE_NONSTANDARD_FEATURE_FLOAT16 OFF"
 
     # Enable built-in filters without plugin support
     "HDF5_ENABLE_FILTER_DEFLATE ON"
@@ -108,15 +114,12 @@ if(matio_ADDED)
   target_link_libraries(matio PUBLIC ${HDF5_LIBRARY_NAME} zlib-static)
 endif()
 
-CPMAddPackage("gh:fmtlib/fmt#12.1.0")
-if(fmt_ADDED)
-  set_target_properties(fmt PROPERTIES POSITION_INDEPENDENT_CODE ON)
-endif()
-
 # Enable function/data section splitting and hidden visibility on static deps
 # so the final Python extension linker can dead-strip unused code and avoid
-# exporting internal symbols, while keeping full -O3 / /O2 optimization.
-foreach(_pymatio_dep_target IN ITEMS zlibstatic ${HDF5_LIBRARY_NAME} matio fmt)
+# exporting internal symbols. Keep zlib and matio at full -O3 / /O2 speed
+# (where compression and parsing hot loops live), while optimizing the large
+# HDF5 control-plane library for size (-Os / /O1).
+foreach(_pymatio_dep_target IN ITEMS zlibstatic ${HDF5_LIBRARY_NAME} matio)
   if(TARGET ${_pymatio_dep_target})
     if(MSVC)
       target_compile_options(${_pymatio_dep_target} PRIVATE /Gy /Gw)
@@ -129,3 +132,11 @@ foreach(_pymatio_dep_target IN ITEMS zlibstatic ${HDF5_LIBRARY_NAME} matio fmt)
     endif()
   endif()
 endforeach()
+
+if(TARGET ${HDF5_LIBRARY_NAME})
+  if(MSVC)
+    target_compile_options(${HDF5_LIBRARY_NAME} PRIVATE /O1)
+  else()
+    target_compile_options(${HDF5_LIBRARY_NAME} PRIVATE -Os)
+  endif()
+endif()

@@ -14,10 +14,9 @@ endif()
 get_filename_component(PYMATIO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(${PYMATIO_ROOT_DIR}/cmake/deps.cmake)
 
-# Install only the 4 static libraries and headers needed by libpymatio
+# Install only the 3 static libraries and headers needed by libpymatio
 install(
   FILES
-    $<TARGET_FILE:fmt>
     $<TARGET_FILE:matio>
     $<TARGET_FILE:${HDF5_LIBRARY_NAME}>
     $<TARGET_FILE:zlibstatic>
@@ -25,7 +24,6 @@ install(
   COMPONENT pymatio_deps
 )
 
-install(DIRECTORY "${fmt_SOURCE_DIR}/include/fmt" DESTINATION include COMPONENT pymatio_deps)
 install(
   FILES
     "${ZLIB_SOURCE_DIR}/zlib.h"
@@ -67,7 +65,6 @@ file(
   \"\${CMAKE_CURRENT_LIST_DIR}/include/H5FDsubfiling\"
 )
 set(PYMATIO_DEP_LIBS
-  \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:fmt>\"
   \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:matio>\"
   \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:${HDF5_LIBRARY_NAME}>\"
   \"\${CMAKE_CURRENT_LIST_DIR}/lib/$<TARGET_FILE_NAME:zlibstatic>\"

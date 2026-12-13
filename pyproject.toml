@@ -1,9 +1,10 @@
 [project]
 name = "pymatio"
-version = "0.4.0"
+version = "0.5.0"
 description = "Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 1.5MiB footprint. Eliminates dependency on bulky scipy and h5py. Based on Python binding for matio."
 authors = [
-    { name = "zhengmy", email = "zhengmy@ion.ac.cn"}
+    { name = "zhengmy", email = "zhengmy@ion.ac.cn"},
+    { name = "zhengmy", email = "provefars@gmail.com"}
 ]
 
 readme = "README.md"
@@ -40,14 +41,24 @@ build-backend = "scikit_build_core.build"
 # Protect the configuration against future changes in scikit-build-core
 minimum-version = "build-system.requires"
 sdist.include = [
-    "cmake/",
-    "src/",
-    "pymatio/",
-    "tests/",
-    "pyproject.toml",
-    "CMakeLists.txt",
-    "README.md",
-    "README_en.md",
+    "/cmake/",
+    "/src/",
+    "/pymatio/*.py",
+    "/pymatio/py.typed",
+    "/tests/",
+    "/pyproject.toml",
+    "/CMakeLists.txt",
+    "/README.md",
+    "/README_en.md",
+]
+sdist.exclude = [
+    "/.venv/",
+    "/build/",
+    "/dist/",
+    "/ntp_samples/",
+    "*.so",
+    "*.pyd",
+    "*.ntp",
 ]
 
 # Setuptools-style build caching in a local directory

@@ -68,7 +68,6 @@ if TYPE_CHECKING:
         filename: str | os.PathLike[str],
         *,
         simplify_cells: bool = False,
-        debug_log_enabled: bool = False,
         variable_names: Sequence[str] | None = None,
     ) -> dict[str, Any]: ...
 

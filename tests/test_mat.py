@@ -232,7 +232,7 @@ def squeeze(obj):
             return None
     return obj
 
-def _check_mat(path: Path, debug_log_enabled=False) -> None:
+def _check_mat(path: Path) -> None:
     print(f"loading: {path}", flush=True)
 
     if is_mat73_file(path):
@@ -240,7 +240,7 @@ def _check_mat(path: Path, debug_log_enabled=False) -> None:
             pytest.skip("Skipping Mat7.3 (HDF5) tests: dependency chain (mat73/h5py) unstable on free-threaded CPython")
         if is_musllinux():
             pytest.skip("Skipping Mat7.3 (HDF5) tests: dependency chain (mat73/h5py) unstable on musllinux")
-        result = pm.loadmat(str(path), debug_log_enabled=debug_log_enabled, simplify_cells=True)
+        result = pm.loadmat(str(path), simplify_cells=True)
         assert isinstance(result, dict)
         if MAT73 is None:
             pytest.skip("mat73 is not installed")
@@ -263,7 +263,7 @@ def _check_mat(path: Path, debug_log_enabled=False) -> None:
             return
 
         for simplify_cells in (True, False):
-            result = pm.loadmat(str(path), debug_log_enabled=debug_log_enabled, simplify_cells=simplify_cells)
+            result = pm.loadmat(str(path), simplify_cells=simplify_cells)
             assert isinstance(result, dict)
 
             baseline = load_mat5_baseline(path, simplify_cells=simplify_cells)

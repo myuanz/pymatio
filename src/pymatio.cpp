@@ -645,10 +645,9 @@ std::optional<std::vector<std::string>> parse_variable_names(const nb::object& v
 nb::dict loadmat(
     const std::filesystem::path& filename,
     bool simplify_cells = false,
-    bool debug_log_enabled = false,
     nb::object variable_names = nb::none()
 ) {
-    DebugLogger logger(debug_log_enabled);
+    DebugLogger logger;
     const std::string filename_str = filename.string();
     logger.log("loadmat: {}", filename_str);
 
@@ -895,7 +894,6 @@ NB_MODULE(libpymatio, m) {
         nb::arg("filename"),
         nb::kw_only(),
         nb::arg("simplify_cells") = false,
-        nb::arg("debug_log_enabled") = false,
         nb::arg("variable_names") = nb::none()
     );
 

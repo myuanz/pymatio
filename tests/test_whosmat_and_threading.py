@@ -8,7 +8,17 @@ import pymatio as pm
 
 
 def test_public_namespace_clean():
-    expected = {"loadmat", "savemat", "whosmat", "get_library_version"}
+    expected = {
+        "loadmat",
+        "savemat",
+        "whosmat",
+        "open",
+        "MatFile",
+        "MatStruct",
+        "MatArray",
+        "MatCell",
+        "get_library_version",
+    }
     assert set(pm.__all__) == expected
     public_attrs = {name for name in dir(pm) if not name.startswith("_")}
     # Note: importing submodule `pymatio.libpymatio` attaches `libpymatio` on package

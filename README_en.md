@@ -2,7 +2,7 @@
 
 # pymatio
 
-Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 1.5MiB binary. Eliminates dependency on bulky scipy and h5py, and runs faster. Based on Python binding for matio.
+Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 1.5MiB binary, offering both lazy I/O and SciPy-style interfaces. Eliminates dependency on bulky scipy and h5py, and runs faster. Based on Python binding for matio.
 
 ## Installation
 
@@ -15,14 +15,40 @@ pip install pymatio
 
 ## Example
 
+### SciPy-style Interface
+
 ```python
 import numpy as np
 import pymatio as pm
 
-print(pm.get_library_version())
 pm.savemat('file.mat', {'a': np.arange(6).reshape(2, 3), 's': 'hello'}, format='7.3', do_compression=True)
 print(pm.whosmat('file.mat'))
 print(pm.loadmat('file.mat'))
+```
+
+### Lazy I/O Interface
+
+```python
+import numpy as np
+import pymatio as pm
+
+# Streaming write, append, and delete
+with pm.open('data.mat', mode='w', version='7.3', do_compression=True) as f:
+    f['arr'] = np.arange(2 * 1000 * 100, dtype=np.float64).reshape(2, 1000, 100)
+    f['meta'] = {'n': 10.0, 'name': 'demo'}
+    f['labels'] = np.array(['a', 'b', 'c'], dtype=object)
+
+with pm.open('data.mat', mode='a') as f:
+    f['extra'] = 42.0
+    del f['extra']
+
+# On-demand loading
+with pm.open('data.mat', mode='r', load='lazy') as f:
+    print(f.version, list(f.keys()))     # '7.3' ['arr', 'labels', 'meta']
+    n = int(f['meta']['n'])              # 1x1 scalar unpacked directly to float
+    part = f['arr'][:, :n, :5]           # HDF5 on-demand slice returning ndarray
+    first_label = f['labels'][0]         # dereferences only element 0
+    full_arr = np.asarray(f['arr'])      # materializes automatically via __array__
 ```
 
 ## Benchmarks
@@ -87,6 +113,7 @@ Windows usually doesn't come with a built-in build toolchain. You can refer to [
 - [x] Import tests from mat73
 - [x] Import tests from matio
 - [x] Add types
+- [x] Lazy interface
 - [ ] Release 1.0 after running in real-world projects for three years
 
 ## Background

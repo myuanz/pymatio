@@ -19,4 +19,22 @@ void savemat(
     std::optional<std::string> header = std::nullopt
 );
 
+void create_empty_mat(
+    const std::string& filename,
+    const std::string& format = "5"
+);
+
+void write_var_to_mat(
+    const std::string& filename,
+    const std::string& var_name,
+    nanobind::handle value,
+    bool do_compression = true,
+    const std::string& oned_as = "row"
+);
+
+bool delete_var_from_mat(
+    const std::string& filename,
+    const std::string& var_name
+);
+
 }  // namespace pymatio

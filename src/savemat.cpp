@@ -887,12 +887,121 @@ void savemat(
             }
             err = Mat_VarWrite(matfp.get(), matvar.get(), opts.compression);
         }
-        if (err != 0) {
-            throw std::runtime_error(
-                format_str("Mat_VarWrite failed for variable '{}' (error code {})", name, err)
-            );
-        }
+    if (err != 0) {
+        throw std::runtime_error(
+            format_str("Mat_VarWrite failed for variable '{}' (error code {})", name, err)
+        );
     }
+    }
+}
+
+void create_empty_mat(const std::string& filename, const std::string& format) {
+    SaveOptions opts = parse_save_options(format, /*long_field_names=*/false, /*do_compression=*/false, "row");
+    const bool lock_hdf5 = (opts.mat_version == MAT_FT_MAT73);
+
+    nb::gil_scoped_release release;
+    std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+    if (lock_hdf5) {
+        h5_lock.lock();
+    }
+    MatFilePtr matfp(Mat_CreateVer(filename.c_str(), nullptr, opts.mat_version));
+    if (!matfp) {
+        throw std::runtime_error("Failed to create MAT file: " + filename);
+    }
+}
+
+void write_var_to_mat(
+    const std::string& filename,
+    const std::string& var_name,
+    nb::handle value,
+    bool do_compression,
+    const std::string& oned_as
+) {
+    const bool maybe_mat73 = pymatio::is_mat73_file(filename);
+    MatFilePtr matfp;
+    mat_ft detected_version = MAT_FT_MAT5;
+    {
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (maybe_mat73) {
+            h5_lock.lock();
+        }
+        matfp.reset(Mat_Open(filename.c_str(), MAT_ACC_RDWR));
+        if (!matfp) {
+            throw std::runtime_error("Failed to open MAT file for writing: " + filename);
+        }
+        detected_version = Mat_GetVersion(matfp.get());
+    }
+
+    const bool lock_hdf5 = (detected_version == MAT_FT_MAT73);
+    auto close_matfp = [&]() {
+        if (!matfp) {
+            return;
+        }
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (lock_hdf5) {
+            h5_lock.lock();
+        }
+        matfp.reset();
+    };
+    struct MatCloseGuard {
+        decltype(close_matfp)& fn;
+        ~MatCloseGuard() { fn(); }
+    } close_guard{close_matfp};
+
+    std::string fmt = "5";
+    if (detected_version == MAT_FT_MAT4) {
+        fmt = "4";
+    } else if (detected_version == MAT_FT_MAT73) {
+        fmt = "7.3";
+    }
+    SaveOptions opts = parse_save_options(
+        fmt, /*long_field_names=*/(detected_version != MAT_FT_MAT4), do_compression, oned_as
+    );
+    if (!check_matlab_name(var_name, opts, /*is_field=*/false)) {
+        throw nb::value_error(format_str("Invalid MATLAB variable name: '{}'", var_name).c_str());
+    }
+
+    MatVarPtr matvar = pyobject_to_matvar(var_name.c_str(), value, opts);
+    if (!matvar) {
+        throw std::runtime_error(format_str("Failed to convert variable '{}' to matvar", var_name));
+    }
+
+    int err = 0;
+    {
+        nb::gil_scoped_release release;
+        std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+        if (lock_hdf5) {
+            h5_lock.lock();
+        }
+        // Delete existing variable with same name if present (ignore if missing)
+        Mat_VarDelete(matfp.get(), var_name.c_str());
+        err = Mat_VarWrite(matfp.get(), matvar.get(), opts.compression);
+    }
+    if (err != 0) {
+        throw std::runtime_error(
+            format_str("Mat_VarWrite failed for variable '{}' (error code {})", var_name, err)
+        );
+    }
+}
+
+bool delete_var_from_mat(const std::string& filename, const std::string& var_name) {
+    const bool maybe_mat73 = pymatio::is_mat73_file(filename);
+    nb::gil_scoped_release release;
+    std::unique_lock<std::mutex> h5_lock(pymatio::hdf5_mutex(), std::defer_lock);
+    if (maybe_mat73) {
+        h5_lock.lock();
+    }
+    MatFilePtr matfp(Mat_Open(filename.c_str(), MAT_ACC_RDWR));
+    if (!matfp) {
+        throw std::runtime_error("Failed to open MAT file for editing: " + filename);
+    }
+    if (!maybe_mat73 && Mat_GetVersion(matfp.get()) == MAT_FT_MAT73) {
+        h5_lock.lock();
+    }
+    int err = Mat_VarDelete(matfp.get(), var_name.c_str());
+    return err == 0;
 }
 
 }  // namespace pymatio

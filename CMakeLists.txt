@@ -172,11 +172,11 @@ set(PYMATIO_NANOBIND_FLAGS STABLE_ABI NB_STATIC)
 if(PYMATIO_PY_FREE_THREADED STREQUAL "1")
   list(APPEND PYMATIO_NANOBIND_FLAGS FREE_THREADED)
 endif()
-nanobind_add_module(libpymatio ${PYMATIO_NANOBIND_FLAGS} src/pymatio.cpp src/savemat.cpp)
+nanobind_add_module(libpymatio ${PYMATIO_NANOBIND_FLAGS} src/pymatio.cpp src/savemat.cpp src/lazy_hdf5.cpp)
 nanobind_add_stub(
   libpymatio-stub
   MODULE libpymatio
-  OUTPUT __init__.pyi
+  OUTPUT libpymatio.pyi
   PYTHON_PATH $<TARGET_FILE_DIR:libpymatio>
   DEPENDS libpymatio
 )
@@ -234,7 +234,7 @@ install(CODE "
 
 install(
   FILES 
-    ${CMAKE_CURRENT_BINARY_DIR}/__init__.pyi
+    ${CMAKE_CURRENT_BINARY_DIR}/libpymatio.pyi
     ${CMAKE_CURRENT_SOURCE_DIR}/pymatio/py.typed
   DESTINATION pymatio
 )

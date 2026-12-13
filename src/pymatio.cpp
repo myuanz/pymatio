@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "lazy_hdf5.h"
 #include "matio_private.h"
 #include "matio_utils.h"
 #include "savemat.h"
@@ -923,4 +924,6 @@ NB_MODULE(libpymatio, m) {
     );
 
     m.def("get_library_version", &get_library_version, "Get the version of the library.");
+
+    pymatio::register_lazy_bindings(m);
 }

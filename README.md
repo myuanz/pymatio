@@ -2,9 +2,9 @@
 
 # pymatio
 
-快速、紧凑的 mat 文件读写器，以 1.5MiB 二进制完成 MAT4/MAT5/MAT7.3 的读写，摆脱巨大的 scipy 和 h5py 依赖，而且更快。基于 matio 的 Python 绑定。
+快速、紧凑的 mat 文件读写器，以 1.5MiB 二进制完成 MAT4/MAT5/MAT7.3 的读写，同时提供惰性读写接口和 scipy 式接口。摆脱巨大的 scipy 和 h5py 依赖，而且更快。基于 matio 的 Python 绑定。
 
-Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 1.5MiB binary. Eliminates dependency on bulky scipy and h5py, and runs faster. Based on Python binding for matio.
+Fast, compact MAT file reader/writer supporting MAT4/MAT5/MAT7.3 formats within a 1.5MiB binary, offering both lazy I/O and SciPy-style interfaces. Eliminates dependency on bulky scipy and h5py, and runs faster. Based on Python binding for matio.
 
 ## 安装
 
@@ -17,14 +17,40 @@ pip install pymatio
 
 ## 样例
 
+### SciPy 式接口
+
 ```python
 import numpy as np
 import pymatio as pm
 
-print(pm.get_library_version())
 pm.savemat('file.mat', {'a': np.arange(6).reshape(2, 3), 's': 'hello'}, format='7.3', do_compression=True)
 print(pm.whosmat('file.mat'))
 print(pm.loadmat('file.mat'))
+```
+
+### 惰性读写接口
+
+```python
+import numpy as np
+import pymatio as pm
+
+# 流式写入、追加和删除
+with pm.open('data.mat', mode='w', version='7.3', do_compression=True) as f:
+    f['arr'] = np.arange(2 * 1000 * 100, dtype=np.float64).reshape(2, 1000, 100)
+    f['meta'] = {'n': 10.0, 'name': 'demo'}
+    f['labels'] = np.array(['a', 'b', 'c'], dtype=object)
+
+with pm.open('data.mat', mode='a') as f:
+    f['extra'] = 42.0
+    del f['extra']
+
+# 按需加载
+with pm.open('data.mat', mode='r', load='lazy') as f:
+    print(f.version, list(f.keys()))     # '7.3' ['arr', 'labels', 'meta']
+    n = int(f['meta']['n'])              # 1x1 标量直接拆包为 float
+    part = f['arr'][:, :n, :5]           # HDF5 按需切片，返回 ndarray
+    first_label = f['labels'][0]         # 仅解引用第 0 个 cell 元素
+    full_arr = np.asarray(f['arr'])      # 支持 __array__ 协议自动物化
 ```
 
 ## 性能对比
@@ -91,6 +117,7 @@ Windows 通常没有自带的构建工具链, 你可以参考 [此页](https://l
 - [x] 导入 mat73 的测试
 - [x] 导入 matio 的测试
 - [x] 添加 types
+- [x] 惰性接口
 - [ ] 在真实世界项目工作三年后发布 1.0
 
 

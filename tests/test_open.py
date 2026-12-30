@@ -104,7 +104,9 @@ def test_open_read_formats_and_modes(tmp_path: Path, fmt: str, load_mode: Litera
             assert list(cells[:3]) == ["alpha", "beta", "gamma"]
             assert list(cells[1::2]) == ["beta", "delta"]
             assert list(cells[::-2]) == ["delta", "beta"]
-            assert list(cells[2:2]) == []
+            empty = cells[2:2]
+            assert isinstance(empty, np.ndarray)
+            assert empty.shape == (0,) and empty.dtype == object
             assert list(np.asarray(cells)) == ["alpha", "beta", "gamma", "delta"]
 
             full = f.read()
@@ -233,3 +235,21 @@ def test_lazy_mixed_cell_slice(tmp_path: Path):
         assert np.array_equal(array[1:3], [1.0, 2.0])
         assert number == 42.0
         assert text == "中文"
+
+
+@pytest.mark.parametrize("fmt", ["5", "7.3"])
+def test_cell_slice_preserves_equal_length_arrays(tmp_path: Path, fmt: str):
+    path = tmp_path / "vectors.mat"
+    items = np.empty(2, dtype=object)
+    items[0] = np.arange(3.0)
+    items[1] = np.arange(3.0, 6.0)
+    pm.savemat(path, {"items": items}, format=fmt)
+
+    with pm.open(path) as f:
+        result = f["items"][::-1]
+        assert isinstance(result, np.ndarray)
+        assert result.shape == (2,) and result.dtype == object
+        if fmt == "7.3":
+            assert isinstance(result[0], pm.MatArray)
+        for actual, expected in zip(result, items[::-1]):
+            assert np.array_equal(actual, expected)

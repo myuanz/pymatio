@@ -234,7 +234,7 @@ class Hdf5Array(MatArray):
 
 
 class MatCell(MatNode, ABC):
-    """Lazy proxy for MATLAB cell arrays."""
+    """Lazy proxy for MATLAB cell arrays. Slices return object ndarrays."""
 
     def __init__(self, matfile: MatFile, indexer: ShapeIndexer) -> None:
         super().__init__(matfile)
@@ -313,7 +313,9 @@ class Hdf5Cell(MatCell):
             )
             if plan.reverse_axes:
                 nodes.reverse()
-            return [materialize_node(self._file, node) for node in nodes]
+            return np.fromiter(
+                (materialize_node(self._file, node) for node in nodes), dtype=object, count=len(nodes)
+            )
         return self.read()[key]
 
     def read(self) -> np.ndarray:

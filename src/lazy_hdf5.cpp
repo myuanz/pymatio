@@ -714,8 +714,16 @@ public:
     }
 
     nb::tuple read_ref_item(const std::string& path, const std::vector<size_t>& matlab_indices) {
+        const std::vector<size_t> ones(matlab_indices.size(), 1);
+        return to_py_node_result(read_refs(path, matlab_indices, ones, ones).front());
+    }
+
+    std::vector<NodeInspectResult> read_refs(
+        const std::string& path, const std::vector<size_t>& starts,
+        const std::vector<size_t>& counts, const std::vector<size_t>& steps
+    ) {
         ensure_open();
-        NodeInspectResult res;
+        std::vector<NodeInspectResult> nodes;
         {
             nb::gil_scoped_release release;
             std::lock_guard<std::mutex> lock(hdf5_mutex());
@@ -728,38 +736,48 @@ public:
             }
             H5SpaceGuard fspace(H5Dget_space(dset.id));
             int rank = H5Sget_simple_extent_ndims(fspace.id);
-            if (rank <= 0 || static_cast<size_t>(rank) != matlab_indices.size()) {
+            if (rank <= 0 || static_cast<size_t>(rank) != starts.size() ||
+                starts.size() != counts.size() || starts.size() != steps.size()) {
                 throw std::invalid_argument("Cell index rank mismatch for: " + path);
             }
-            std::vector<hsize_t> h5_start(static_cast<size_t>(rank));
-            std::vector<hsize_t> h5_count(static_cast<size_t>(rank), 1);
-            for (int k = 0; k < rank; ++k) {
-                h5_start[static_cast<size_t>(k)] = static_cast<hsize_t>(matlab_indices[static_cast<size_t>(rank - 1 - k)]);
+            std::vector<hsize_t> start(starts.rbegin(), starts.rend());
+            std::vector<hsize_t> count(counts.rbegin(), counts.rend());
+            std::vector<hsize_t> stride(steps.rbegin(), steps.rend());
+            if (H5Sselect_hyperslab(fspace.id, H5S_SELECT_SET, start.data(), stride.data(),
+                                    count.data(), nullptr) < 0 || H5Sselect_valid(fspace.id) <= 0) {
+                throw std::runtime_error("Invalid cell selection: " + path);
             }
-            if (H5Sselect_hyperslab(
-                    fspace.id, H5S_SELECT_SET,
-                    h5_start.data(), nullptr, h5_count.data(), nullptr
-                ) < 0) {
-                throw std::runtime_error("H5Sselect_hyperslab failed for cell: " + path);
+            auto n = H5Sget_select_npoints(fspace.id);
+            if (n < 0) {
+                throw std::runtime_error("Invalid cell count: " + path);
             }
-            hsize_t one = 1;
-            H5SpaceGuard mspace(H5Screate_simple(1, &one, nullptr));
-            hobj_ref_t ref = 0;
-            if (H5Dread(dset.id, H5T_STD_REF_OBJ, mspace.id, fspace.id, H5P_DEFAULT, &ref) < 0) {
+            hsize_t size = static_cast<hsize_t>(n);
+            H5SpaceGuard mspace(H5Screate_simple(1, &size, nullptr));
+            std::vector<hobj_ref_t> refs(size);
+            if (H5Dread(dset.id, H5T_STD_REF_OBJ, mspace.id, fspace.id, H5P_DEFAULT, refs.data()) < 0) {
                 throw std::runtime_error("H5Dread ref failed for: " + path);
             }
-            if (ref == 0) {
-                res.kind = "value_none";
-            } else {
-                H5ObjGuard target(H5Rdereference2(file_id_, H5P_DEFAULT, H5R_OBJECT, &ref));
-                if (target.id < 0) {
-                    res.kind = "value_none";
-                } else {
-                    res = inspect_obj_unlocked(target.id, "");
+            nodes.resize(size);
+            for (size_t i = 0; i < size; ++i) {
+                nodes[i].kind = "value_none";
+                if (!refs[i]) continue;
+                H5ObjGuard target(H5Rdereference2(file_id_, H5P_DEFAULT, H5R_OBJECT, &refs[i]));
+                if (target.id >= 0) {
+                    nodes[i] = inspect_obj_unlocked(target.id, "");
                 }
             }
         }
-        return to_py_node_result(res);
+        return nodes;
+    }
+
+    nb::list read_ref_slice(
+        const std::string& path, const std::vector<size_t>& starts,
+        const std::vector<size_t>& counts, const std::vector<size_t>& steps
+    ) {
+        auto nodes = read_refs(path, starts, counts, steps);
+        nb::list result;
+        for (const auto& node : nodes) result.append(to_py_node_result(node));
+        return result;
     }
 
     std::vector<std::string> read_char_rows(const std::string& path) {
@@ -879,6 +897,8 @@ void register_lazy_bindings(nb::module_& m) {
             nb::arg("path"),
             nb::arg("matlab_indices")
         )
+        .def("read_ref_slice", &Hdf5LazyFile::read_ref_slice,
+             nb::arg("path"), nb::arg("starts"), nb::arg("counts"), nb::arg("steps"))
         .def("read_char_rows", &Hdf5LazyFile::read_char_rows, nb::arg("path"));
 
     m.def("_detect_mat_version", &detect_mat_version, nb::arg("path"));

@@ -102,6 +102,9 @@ def test_open_read_formats_and_modes(tmp_path: Path, fmt: str, load_mode: Litera
             assert cells[0] == "alpha"
             assert cells[-1] == "delta"
             assert list(cells[:3]) == ["alpha", "beta", "gamma"]
+            assert list(cells[1::2]) == ["beta", "delta"]
+            assert list(cells[::-2]) == ["delta", "beta"]
+            assert list(cells[2:2]) == []
             assert list(np.asarray(cells)) == ["alpha", "beta", "gamma", "delta"]
 
             full = f.read()
@@ -216,3 +219,17 @@ def test_open_real_ntp_samples_if_present():
             assert np.array_equal(cf["region"]["data"][:, :, :reg_n], ref["region"]["data"][:, :, :reg_n])
             cat9_n = int(cf["cat9N"])
             assert [cf["textinfo"][i] for i in range(cat9_n)] == [ref["textinfo"][i] for i in range(cat9_n)]
+
+
+def test_lazy_mixed_cell_slice(tmp_path: Path):
+    path = tmp_path / "mixed.mat"
+    items = np.empty(4, dtype=object)
+    items[:] = ["中文", 42.0, np.arange(4.0), {"name": "hello"}]
+    pm.savemat(path, {"items": items}, format="7.3")
+
+    with pm.open(path) as f:
+        record, array, number, text = f["items"][::-1]
+        assert record["name"] == "hello"
+        assert np.array_equal(array[1:3], [1.0, 2.0])
+        assert number == 42.0
+        assert text == "中文"

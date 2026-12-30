@@ -33,6 +33,9 @@ class Hdf5Backend(Protocol):
         steps: list[int],
     ) -> np.ndarray: ...
     def read_ref_item(self, path: str, matlab_indices: list[int]) -> tuple[Any, ...]: ...
+    def read_ref_slice(
+        self, path: str, starts: list[int], counts: list[int], steps: list[int]
+    ) -> list[tuple[Any, ...]]: ...
     def read_char_rows(self, path: str) -> list[str]: ...
 
 
@@ -302,10 +305,15 @@ class Hdf5Cell(MatCell):
         raw_coords = self._indexer.to_raw_coords(key)
         if raw_coords is not None:
             return self._read_single(raw_coords)
-        if isinstance(key, slice):
-            slice_coords = self._indexer.to_1d_slice_coords(key)
-            if slice_coords is not None:
-                return [self._read_single(c) for c in slice_coords]
+        if isinstance(key, slice) and self._indexer.is_1d:
+            plan = self._indexer.to_slice_plan(key)
+            assert plan is not None
+            nodes = self._h5.read_ref_slice(
+                self._h5_path, plan.raw_starts, plan.raw_counts, plan.raw_steps
+            )
+            if plan.reverse_axes:
+                nodes.reverse()
+            return [materialize_node(self._file, node) for node in nodes]
         return self.read()[key]
 
     def read(self) -> np.ndarray:

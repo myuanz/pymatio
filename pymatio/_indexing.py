@@ -97,11 +97,6 @@ class ShapeIndexer:
 
         return None
 
-    def to_1d_slice_coords(self, key: slice) -> list[list[int]] | None:
-        if not self.is_1d:
-            return None
-        return [self.logical_to_raw([i]) for i in range(*key.indices(self.shape[0]))]
-
     def iter_coords(self) -> Iterator[tuple[tuple[int, ...], list[int]]]:
         for idx in np.ndindex(self.shape):
             yield idx, self.logical_to_raw(list(idx))

@@ -26,3 +26,7 @@
 /.cpm-cache
 /.cibw-cache
 /.deps-prefix
+
+/.benchmarks/
+/benchmarks/baselines/
+/benchmarks/data/*.part
